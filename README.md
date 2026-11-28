@@ -38,13 +38,12 @@
 
 | Capability / Feature | Original CCloud | CCloud+ (Plus) 🎬 |
 |:---|:---:|:---:|
-| **Design System** | Classic Material 3 | **Cinevex Glassmorphic OLED UI** (Non-Material) |
+| **Design System** | Classic Material 3 | **CCloud+ Glassmorphic OLED UI** (custom token layer over Material 3) |
 | **Hero Spotlight Carousel** | ❌ | **✅ Auto-rotating 7s cinematic spotlight banner** |
 | **Android TV Experience** | Basic Leanback | **✅ 10-foot focus engine, 7-column grids, rail nav & D-pad-operable player** |
-| **Media Caching** | Direct Streaming Only | **✅ 500MB LRU Disk Cache for instant seeking & offline** |
-| **Picture-in-Picture (PiP)** | ❌ | **✅ Native Android OS PiP mode (`enterPictureInPictureMode`)** |
-| **Live Subtitle Syncer** | Styling only | **✅ Live `±0.1s` to `±1.0s` delay tuning + local file picker** |
-| **Binge Tracker & Auto-Next** | Watched history only | **✅ 15-second floating auto-next countdown banner** |
+| **Media Caching** | Direct Streaming Only | **✅ 20–500 MB LRU disk cache (30 MB default) for instant rewind & replay** |
+| **Resume & Watched History** | Watched history only | **✅ Continue-watching row, per-title resume position, dedicated Watched screen** |
+| **Subtitle Styling** | Fixed styling | **✅ Live size, offset and text / border / background colours, TV-scaled defaults** |
 | **Quick Peek Modal** | ❌ | **✅ Long-press instant preview bottom sheet** |
 | **Multi-Filter Sheet** | Basic Sort | **✅ IMDb slider, decade era, and audio/dubbed filters** |
 | **Anti-Sanction DNS** | Hardcoded failover only | **✅ Built-in DoH & Anti-Sanction DNS switcher (Shecan, 403, Electro, Radar)** |
@@ -53,12 +52,12 @@
 
 ## 🚀 Key Features
 
-### 1. 🎨 Cinevex Glassmorphism OLED Theme (Non-Material)
+### 1. 🎨 CCloud+ Glassmorphism OLED Theme
 - **Pure Black OLED Aesthetic**: Pitch-black background (`#090A0E`) with `#E50914` signature Netflix-inspired red accents.
-- **Translucent Glass Surfaces**: Frosted acrylic containers with delicate 1px border (`rgba(255,255,255,0.08)`).
+- **Translucent Glass Surfaces**: Frosted acrylic containers with a hairline border of white at ~12% (`0x1FFFFFFF`), so the single red focus ring always owns the page.
 - **Responsive 3-Way Layout**:
   - **Mobile**: Floating Glass Navigation Dock at the bottom.
-  - **Tablet**: Adaptive 2-pane / wide grid view.
+  - **Tablet**: Wider layouts — Search grows through an adaptive 150dp grid instead of a fixed column count.
   - **Android TV (10-Foot UI)**: Full D-pad remote support with glowing focus rings and auto-scaling cards — see [Android TV Optimization](#-android-tv-optimization-10-foot-ui).
 
 ### 2. 🎠 Featured Hero Spotlight Carousel
@@ -73,14 +72,14 @@
   - **Electro (الکترو)**
   - **Radar Game (رادار)**
   - **Cloudflare & Google DoH**
-- Translates cryptic network, SSL, and timeout errors into clear, guided Persian diagnostics with automatic retry.
+- Translates cryptic network, SSL, and timeout errors into clear, guided Persian diagnostics with a one-tap **تلاش مجدد** retry.
 
 ### 4. ⚡ Next-Gen ExoPlayer Engine
-- **500MB LRU Media Cache**: Videos are cached to disk as they stream. Seeking backwards or replaying does not re-download data.
-- **Custom Buffer Control**: Fine-tuned for unstable network connections with quick startup.
-- **Native Picture-in-Picture (PiP)**: Keep watching while browsing or using other apps.
-- **Live Subtitle Syncer**: Real-time delay adjustment (`-1.0s` to `+1.0s`) and custom local `.srt` loader.
-- **Binge Auto-Next**: 15-second floating countdown banner to smoothly start the next episode.
+- **Disk cache that follows the stream**: a `SimpleCache` with `LeastRecentlyUsedCacheEvictor` and a 20–500 MB budget (30 MB by default, chosen in Settings). Seeking backwards or replaying reads from disk instead of downloading again, and opening a different title drops the previous one so a small TV box never overflows.
+- **Custom Buffer Control**: `DefaultLoadControl` tuned for unstable connections (15s minimum, 50s maximum, time-prioritised) for quick startup and fewer stalls.
+- **Resume where you left off**: the saved position of a title is restored before playback starts, and it feeds the continue-watching row on Home.
+- **Live subtitle styling**: text size (12–44sp), bottom offset, and text / border / background colours applied to the running player — with a larger default size on TV (25sp vs 17sp).
+- **Gestures and the remote share one step**: double-tap seeks by the configured step (10 / 15 / 30 s), and the same step is reachable from a D-pad.
 
 ---
 
@@ -106,11 +105,12 @@ a real set and off on every phone.
 
 ### 🧭 Layout & Readability at Three Metres
 
-- **Navigation rail instead of the bottom dock**: on TV the floating dock becomes a left rail
-  that stays on every screen, so each tab is one D-pad step away.
+- **Navigation rail instead of the bottom dock**: on TV the floating dock becomes a side rail
+  (right-hand edge in the RTL layout) that stays on every screen, so each tab is one D-pad step
+  away.
 - **Overscan safety**: `TvDimens.Overscan = 48dp` (plus a narrower `ContentGutter` beside the
   rail) keeps every actionable element away from edges that TV panels crop.
-- **7-column grids** (`TvDimens.GridColumns`) with 14dp spacing, replacing the 2-column phone
+- **7-column grids** (`TvDimens.GridColumns`) with 14dp spacing, replacing the 3-column phone
   grid while keeping the same `MediaCard` frame.
 - **Larger type**: dedicated TV sizes for screen titles (28sp), row titles (22sp) and even the
   year/genre pills on cards, so text survives across a living room.
@@ -165,8 +165,8 @@ a real set and off on every phone.
   keeps the text below the thumbnail.
 - **Watched**: the continue-watching history page, opened from the "see all" action of the Home
   row and fully D-pad navigable.
-- **Player**: D-pad seek step of 10 / 15 / 30 seconds, subtitle delay tuning, cache budget,
-  resume prompt and PiP — all operable without touching the screen.
+- **Player**: D-pad seek step of 10 / 15 / 30 seconds, subtitle styling, cache budget and the
+  resume position — all operable without touching the screen.
 
 ### 📦 Manifest & Packaging
 
@@ -174,8 +174,8 @@ a real set and off on every phone.
   `required="false"`, so the same APK installs on TV boxes that have no touchscreen.
 - A `LEANBACK_LAUNCHER` intent filter sits next to the regular launcher one, so the app shows up
   on the Android TV home screen.
-- The player activity is `sensorLandscape`, `supportsPictureInPicture`, and handles
-  `screenLayout` / `smallestScreenSize` changes without recreation.
+- The player activity is `sensorLandscape` and absorbs `screenLayout` / `smallestScreenSize`
+  changes instead of being recreated, so playback survives a window resize.
 
 ---
 
@@ -184,24 +184,30 @@ a real set and off on every phone.
 ```
 com.farshidrezaei.ccloudplus/
 ├── core/
-│   ├── config/           # ApiConfig, AppConstants
-│   ├── error/            # AppError, AppResult, ErrorHandler
-│   ├── network/          # OkHttpClientProvider, DnsBypass, DnsPreset
-│   ├── theme/            # CCloudColors, CCloudTypography (Vazirmatn), TvDimens
-│   └── utils/            # DeviceUtils, StorageUtils, DownloadUtils, MediaFilters
+│   ├── config/           # ApiConfig, AppConstants (hero interval, buffer, cache dir)
+│   ├── error/            # AppError, CrashHandler, ErrorHandler, SafeJsonExtensions
+│   ├── network/          # OkHttpClientProvider, DnsBypass (Shecan/403/Electro/Radar + DoH)
+│   ├── theme/            # CCloudColors, CCloudTypography (Vazirmatn), TvDimens,
+│   │                     # ThemeManager, ThemeSettings, FontManager
+│   └── utils/            # DeviceUtils, StorageUtils, DownloadUtils, MediaFilters,
+│                         # LanguageUtils, TextUtils, DescriptionUtils
 ├── data/
-│   ├── model/            # Movie, Series, Genre, AdvancedFilter, DTOs
-│   └── repository/       # BaseRepository, MovieRepository, SeriesRepository
+│   ├── model/            # Movie, Series, Genre, FavoriteItem, AdvancedFilter, *Settings
+│   └── repository/       # BaseRepository, Movie/Series/Search/Seasons/Genre/Country
 ├── player/
-│   ├── ExoPlayerManager.kt  # 500MB Cache, Buffering & MediaSource Factory
-│   └── VideoPlayerActivity.kt # PiP, Gestures, Subtitle Sync, Auto-Next
+│   ├── ExoPlayerManager.kt   # LRU SimpleCache, DefaultLoadControl, DataSource factory
+│   └── VideoPlayerActivity.kt # Controls, gestures, subtitle styling, resume
 └── ui/
-    ├── components/       # GlassBox, MediaCard, TvFocus, TvButtons, TvDetailHero/Controls,
-    │                     # SectionFilterChips, RefreshableContent, FeaturedHeroCarousel
-    ├── navigation/       # AppNavigation, GlassBottomNavigation, GlassSidebarNavigation
-    ├── screens/          # Home, Movies, Series, Search, Favorites, Watched, Country,
-    │                     # Downloads, Settings, About, SingleMovie/Series
-    └── viewmodel/        # Movies/Series/Search, TopMovies/TopSeries, CountryFeed
+    ├── components/       # GlassComponents (GlassBox), MediaCard, TvFocus, TvButtons,
+    │                     # TvDetailHero/Controls, SectionFilterChips, RefreshableContent,
+    │                     # FeaturedHeroCarousel, MediaActionSheet, AdvancedFilterSheet,
+    │                     # MediaPreviewModal, DownloadOptionsDialog, ErrorStateView
+    ├── navigation/       # AppNavigation, AppScreens, GlassBottomNavigation,
+    │                     # GlassSidebarNavigation
+    ├── screens/          # Splash, Home, Movies, Series, Search, Favorites, Watched,
+    │                     # Country, Downloads, Settings, About, SingleMovie/Series
+    └── viewmodel/        # BaseMediaList, Movies/Series/Search/Seasons/Country,
+                          # TopMovies/TopSeries
 ```
 
 ---
@@ -209,7 +215,7 @@ com.farshidrezaei.ccloudplus/
 ## 🛠️ Tech Stack
 
 - **Language**: Kotlin 2.0
-- **UI Toolkit**: Jetpack Compose (Cinevex Glassmorphism OLED System)
+- **UI Toolkit**: Jetpack Compose (CCloud+ Glassmorphism OLED system on Material 3 primitives)
 - **Media Engine**: AndroidX Media3 ExoPlayer 1.4.1 (with `SimpleCache` & `DefaultLoadControl`)
 - **Networking**: OkHttp 4.12.0 + OkHttp DNS over HTTPS
 - **Image Loading**: Coil 2.7.0

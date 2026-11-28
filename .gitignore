@@ -15,6 +15,5 @@ key.properties
 !app/ccloud_release.jks
 *.keystore
 
-# Qoder agent output. The conventions under .qoder/rules are tracked on
-# purpose, the generated wiki plan is not.
-.qoder/repowiki/
+# Qoder agent state (rules, repowiki plans, caches). Local tooling only.
+.qoder/
