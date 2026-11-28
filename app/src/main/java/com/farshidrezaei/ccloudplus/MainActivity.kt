@@ -37,8 +37,14 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         
-        if (!DeviceUtils.isTv(this)) {
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        // Set both branches explicitly: the TV mode can be toggled from Settings on
+        // a device the system does not report as a television, and a portrait lock
+        // set by an earlier launch would survive the activity recreation and keep
+        // the 10-foot layout in portrait.
+        requestedOrientation = if (DeviceUtils.isTv(this)) {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
         
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {

@@ -14,19 +14,31 @@ object DeviceUtils {
     private const val FORCE_TV_SETTING = "ccloud_force_tv"
 
     /**
-     * Check if the device is a TV
+     * Whether the platform itself reports a television.
      *
-     * Debug builds can be forced into the TV layout to preview it without a real
-     * television:
+     * Debug builds can also be forced into the TV layout to preview it without a
+     * real set:
      *   adb shell settings put global ccloud_force_tv 1
      * and reverted with:
      *   adb shell settings put global ccloud_force_tv 0
      */
-    fun isTv(context: Context): Boolean {
+    fun isTvDevice(context: Context): Boolean {
         val uiModeManager = context.getSystemService(Context.UI_MODE_SERVICE) as UiModeManager
         if (uiModeManager.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION) return true
         return BuildConfig.DEBUG && isTvForced(context)
     }
+
+    /**
+     * Effective TV mode, which is what every screen asks for.
+     *
+     * The Settings switch writes an explicit override, so a TV box the system
+     * does not report as a television still gets the 10-foot layout, and a
+     * viewer who prefers the phone layout on such a box can opt out. Without an
+     * override the detection decides, which is why the mode is on by default on
+     * a real TV and never leaks onto phones.
+     */
+    fun isTv(context: Context): Boolean =
+        StorageUtils.loadTvModeOverride(context) ?: isTvDevice(context)
 
     private fun isTvForced(context: Context): Boolean {
         return try {

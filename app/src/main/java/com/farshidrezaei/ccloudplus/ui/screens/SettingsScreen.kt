@@ -1,6 +1,8 @@
 package com.farshidrezaei.ccloudplus.ui.screens
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -54,6 +56,33 @@ fun SettingsScreen(
 
     var selectedThemeMode by remember { mutableStateOf(ThemeManager.currentThemeMode) }
     var showThemeDialog by remember { mutableStateOf(false) }
+
+    // TV layout: the platform decides until the viewer picks a side in Settings.
+    val tvDetected = remember { DeviceUtils.isTvDevice(context) }
+    var tvModeOverride by remember { mutableStateOf(StorageUtils.loadTvModeOverride(context)) }
+    var tvModeOn by remember { mutableStateOf(DeviceUtils.isTv(context)) }
+
+    val tvModeStatus = when {
+        tvModeOn && tvModeOverride == null -> "فعال • شناسایی خودکار دستگاه"
+        tvModeOn -> "فعال • انتخاب دستی"
+        tvDetected -> "غیرفعال • انتخاب دستی روی دستگاه تی وی"
+        else -> "غیرفعال • دستگاه، تی وی شناسایی نشد"
+    }
+
+    fun applyTvMode(enabled: Boolean) {
+        if (enabled == tvModeOn) return
+        tvModeOn = enabled
+        tvModeOverride = enabled
+        StorageUtils.saveTvModeOverride(context, enabled)
+        Toast.makeText(
+            context,
+            if (enabled) "حالت اندروید تی وی فعال شد" else "حالت اندروید تی وی غیرفعال شد",
+            Toast.LENGTH_SHORT
+        ).show()
+        // Every screen reads the flag inside a `remember`, so the new layout only
+        // appears once the activity — and with it the composition — is rebuilt.
+        context.findActivity()?.recreate()
+    }
 
     var selectedDns by remember { mutableStateOf(OkHttpClientProvider.getCurrentPreset()) }
     var showDnsDialog by remember { mutableStateOf(false) }
@@ -186,7 +215,84 @@ fun SettingsScreen(
                 }
             }
 
-            // 2. Playback & Player Options (کیفیت و پخش)
+            // 2. Android TV Mode (10-foot layout)
+            item {
+                Text(
+                    text = "اندروید تی وی",
+                    style = CCloudTypography.TitleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = CCloudColors.AccentRed
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+
+                GlassBox(
+                    shape = RoundedCornerShape(14.dp),
+                    backgroundColor = CCloudColors.GlassSurfaceElevated,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Tv,
+                                contentDescription = null,
+                                tint = CCloudColors.AccentRed,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = "حالت اندروید تی وی",
+                                    style = CCloudTypography.BodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = CCloudColors.TextPrimary
+                                )
+                                Text(
+                                    text = tvModeStatus,
+                                    style = CCloudTypography.LabelSmall,
+                                    color = CCloudColors.TextSecondary
+                                )
+                            }
+                        }
+
+                        // Two full-width segments instead of a small switch: the
+                        // remote reaches them from the card above, which a compact
+                        // control parked at the row's edge did not allow.
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SettingsChip(
+                                label = "فعال",
+                                selected = tvModeOn,
+                                onClick = { applyTvMode(true) },
+                                modifier = Modifier.weight(1f),
+                                fillWidth = true
+                            )
+                            SettingsChip(
+                                label = "غیرفعال",
+                                selected = !tvModeOn,
+                                onClick = { applyTvMode(false) },
+                                modifier = Modifier.weight(1f),
+                                fillWidth = true
+                            )
+                        }
+
+                        Text(
+                            text = "روی دستگاه‌های اندروید تی وی به‌صورت پیش‌فرض فعال است. اگر تلویزیون یا باکس شما به‌عنوان تی وی شناسایی نشد، «فعال» را انتخاب کنید تا رابط ۱۰ فوتی، ریل کناری و ناوبری با ریموت روشن شود. برنامه برای اعمال تغییر دوباره بارگذاری می‌شود.",
+                            style = CCloudTypography.BodySmall,
+                            color = CCloudColors.TextSecondary,
+                            lineHeight = 19.sp
+                        )
+                    }
+                }
+            }
+
+            // 3. Playback & Player Options (کیفیت و پخش)
             item {
                 Text(
                     text = "پلیر و پخش ویدیو",
@@ -291,7 +397,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 3. DNS Sanction Bypass (ضد تحریم)
+            // 4. DNS Sanction Bypass (ضد تحریم)
             item {
                 Text(
                     text = "شبکه و گذر از تحریم",
@@ -346,7 +452,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 4. Cache & Storage Section
+            // 5. Cache & Storage Section
             item {
                 Text(
                     text = "حافظه و پخش محلی",
@@ -472,7 +578,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 5. About & Attribution Section
+            // 6. About & Attribution Section
             item {
                 Text(
                     text = "درباره و توسعه‌دهندگان",
@@ -704,6 +810,19 @@ fun SettingsScreen(
             )
         }
     }
+}
+
+/**
+ * Walks the context chain: `LocalContext` hands out a wrapper rather than the
+ * activity itself, and only the activity can recreate the layout.
+ */
+private fun Context.findActivity(): Activity? {
+    var current: Context = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext ?: return null
+    }
+    return null
 }
 
 /**

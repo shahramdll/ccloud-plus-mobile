@@ -20,6 +20,7 @@ object StorageUtils {
 
     private const val RECENT_SEARCHES_FILE = "recent_searches.json"
     private const val RECENT_SEARCHES_LIMIT = 12
+    private const val TV_MODE_FILE = "tv_mode_override.json"
     
     // Favorites functions - using a single JSON file for all favorites
     fun saveFavorite(context: Context, favorite: FavoriteItem) {
@@ -762,6 +763,33 @@ object StorageUtils {
         } catch (e: Exception) {
             Log.e(TAG, "Error loading recent searches", e)
             emptyList()
+        }
+    }
+
+    // TV mode override
+    /**
+     * The layout the viewer picked in Settings, or `null` when they never picked
+     * one and the device detection decides.
+     *
+     * Stored as a single JSON boolean: an explicit `false` has to stay
+     * distinguishable from "never chosen", which a default value cannot express.
+     */
+    fun loadTvModeOverride(context: Context): Boolean? {
+        return try {
+            val file = File(context.filesDir, TV_MODE_FILE)
+            if (file.exists()) Json.decodeFromString<Boolean>(file.readText()) else null
+        } catch (e: Exception) {
+            Log.e(TAG, "Error loading TV mode override", e)
+            null
+        }
+    }
+
+    fun saveTvModeOverride(context: Context, enabled: Boolean) {
+        try {
+            File(context.filesDir, TV_MODE_FILE).writeText(Json.encodeToString(enabled))
+            Log.d(TAG, "TV mode override saved: $enabled")
+        } catch (e: Exception) {
+            Log.e(TAG, "Error saving TV mode override", e)
         }
     }
 }
