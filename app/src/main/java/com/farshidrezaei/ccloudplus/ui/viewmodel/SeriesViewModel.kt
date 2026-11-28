@@ -3,7 +3,7 @@ package com.farshidrezaei.ccloudplus.ui.viewmodel
 import com.farshidrezaei.ccloudplus.data.model.*
 import com.farshidrezaei.ccloudplus.data.repository.SeriesRepository
 
-class SeriesViewModel : BaseMediaListViewModel<Series>() {
+open class SeriesViewModel : BaseMediaListViewModel<Series>() {
     private val repository by lazy { SeriesRepository() }
 
     init {

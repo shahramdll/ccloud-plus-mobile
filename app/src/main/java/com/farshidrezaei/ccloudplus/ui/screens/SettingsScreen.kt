@@ -4,6 +4,8 @@ import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
@@ -22,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
+import com.farshidrezaei.ccloudplus.core.config.AppConstants
 import com.farshidrezaei.ccloudplus.core.network.DnsPreset
 import com.farshidrezaei.ccloudplus.core.network.OkHttpClientProvider
 import com.farshidrezaei.ccloudplus.core.theme.AppThemeMode
@@ -36,10 +39,12 @@ import com.farshidrezaei.ccloudplus.data.model.VideoPlayerSettings
 import com.farshidrezaei.ccloudplus.player.ExoPlayerManager
 import com.farshidrezaei.ccloudplus.ui.components.GlassBox
 import com.farshidrezaei.ccloudplus.ui.components.GlassButton
+import com.farshidrezaei.ccloudplus.ui.components.TvTextButton
+import com.farshidrezaei.ccloudplus.ui.components.tvFocusFrame
 import com.farshidrezaei.ccloudplus.ui.navigation.AppScreens
 import java.io.File
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     navController: NavController
@@ -61,7 +66,7 @@ fun SettingsScreen(
     var watchedCount by remember { mutableStateOf(0) }
 
     fun calculateCache() {
-        val cacheDir = File(context.cacheDir, "ccloud_video_cache")
+        val cacheDir = File(context.cacheDir, AppConstants.VIDEO_CACHE_DIR_NAME)
         var totalBytes = 0L
         if (cacheDir.exists()) {
             cacheDir.walkTopDown().forEach {
@@ -97,17 +102,22 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val backInteraction = remember { MutableInteractionSource() }
+                    val backFocused by backInteraction.collectIsFocusedAsState()
+
                     IconButton(
                         onClick = { navController.popBackStack() },
+                        interactionSource = backInteraction,
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
                             .background(CCloudColors.GlassSurface)
+                            .tvFocusFrame(backFocused, CircleShape)
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "بازگشت",
-                            tint = Color.White
+                            tint = if (backFocused) CCloudColors.AccentRed else CCloudColors.TextPrimary
                         )
                     }
 
@@ -116,7 +126,7 @@ fun SettingsScreen(
                     Text(
                         text = "تنظیمات CCloud+",
                         style = CCloudTypography.TitleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White
+                        color = CCloudColors.TextPrimary
                     )
                 }
             }
@@ -157,7 +167,7 @@ fun SettingsScreen(
                                 Text(
                                     text = "حالت تم (رنگ‌بندی)",
                                     style = CCloudTypography.BodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = Color.White
+                                    color = CCloudColors.TextPrimary
                                 )
                                 Text(
                                     text = selectedThemeMode.titleFa,
@@ -218,7 +228,7 @@ fun SettingsScreen(
                                     Text(
                                         text = "تنظیمات زیرنویس",
                                         style = CCloudTypography.BodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = Color.White
+                                        color = CCloudColors.TextPrimary
                                     )
                                     Text(
                                         text = "اندازه ${subtitleSettings.textSize.toInt()}sp • رنگ ${if (subtitleSettings.textColor == android.graphics.Color.YELLOW) "زرد" else "سفید"}",
@@ -237,17 +247,19 @@ fun SettingsScreen(
 
                         Divider(color = CCloudColors.GlassBorder, thickness = 1.dp)
 
-                        // Seek duration toggle (10s vs 15s)
-                        Row(
+                        // Seek duration toggle (10s vs 15s vs 30s). The three
+                        // options share the full row width: a narrow pill parked at
+                        // the row's edge sat just outside the focus rectangle of the
+                        // row above and the remote walked straight past it.
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Column {
                                 Text(
                                     text = "مدت زمان پرش (ثانیه)",
                                     style = CCloudTypography.BodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = Color.White
+                                    color = CCloudColors.TextPrimary
                                 )
                                 Text(
                                     text = "${videoSettings.seekTimeSeconds} ثانیه با هر ضربه",
@@ -256,26 +268,22 @@ fun SettingsScreen(
                                 )
                             }
 
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 listOf(10, 15, 30).forEach { sec ->
-                                    val isCur = videoSettings.seekTimeSeconds == sec
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(if (isCur) CCloudColors.AccentRed else CCloudColors.GlassSurface)
-                                            .clickable {
-                                                val updated = videoSettings.copy(seekTimeSeconds = sec)
-                                                videoSettings = updated
-                                                StorageUtils.saveVideoPlayerSettings(context, updated)
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 5.dp)
-                                    ) {
-                                        Text(
-                                            text = "$sec s",
-                                            style = CCloudTypography.LabelSmall,
-                                            color = if (isCur) Color.White else CCloudColors.TextSecondary
-                                        )
-                                    }
+                                    SettingsChip(
+                                        label = "$sec s",
+                                        selected = videoSettings.seekTimeSeconds == sec,
+                                        onClick = {
+                                            val updated = videoSettings.copy(seekTimeSeconds = sec)
+                                            videoSettings = updated
+                                            StorageUtils.saveVideoPlayerSettings(context, updated)
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        fillWidth = true
+                                    )
                                 }
                             }
                         }
@@ -319,7 +327,7 @@ fun SettingsScreen(
                                 Text(
                                     text = "دی‌ان‌اس ضدتحریم داخلی (DoH)",
                                     style = CCloudTypography.BodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = Color.White
+                                    color = CCloudColors.TextPrimary
                                 )
                                 Text(
                                     text = selectedDns.titleFa,
@@ -358,6 +366,49 @@ fun SettingsScreen(
                             .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        // Disk budget of the media cache. Kept as a setting instead
+                        // of a constant: a TV box has little free storage, and only
+                        // the user knows how much of it the app may hold.
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "کش فیلم (مگابایت)",
+                                style = CCloudTypography.BodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = CCloudColors.TextPrimary
+                            )
+                            Text(
+                                text = "حداکثر ${videoSettings.cacheSizeMb} مگابایت • از پخش بعدی اعمال می‌شود",
+                                style = CCloudTypography.LabelSmall,
+                                color = CCloudColors.TextSecondary
+                            )
+
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                VideoPlayerSettings.CACHE_SIZE_OPTIONS_MB.forEach { size ->
+                                    val isCur = videoSettings.cacheSizeMb == size
+                                    SettingsChip(
+                                        label = "$size",
+                                        selected = isCur,
+                                        onClick = {
+                                            val updated = videoSettings.copy(cacheSizeMb = size)
+                                            videoSettings = updated
+                                            StorageUtils.saveVideoPlayerSettings(context, updated)
+                                            // The eviction budget is fixed when a cache is
+                                            // opened, so drop the open one and let the next
+                                            // playback rebuild it with the new limit.
+                                            ExoPlayerManager.releaseCache()
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        Divider(color = CCloudColors.GlassBorder, thickness = 1.dp)
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -367,7 +418,7 @@ fun SettingsScreen(
                                 Text(
                                     text = "حجم کش ویدیوها",
                                     style = CCloudTypography.BodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = Color.White
+                                    color = CCloudColors.TextPrimary
                                 )
                                 Text(
                                     text = "$cacheSizeMb مگابایت استفاده شده",
@@ -380,9 +431,7 @@ fun SettingsScreen(
                                 text = "پاکسازی",
                                 isPrimary = false,
                                 onClick = {
-                                    ExoPlayerManager.releaseCache()
-                                    val cacheDir = File(context.cacheDir, "ccloud_video_cache")
-                                    if (cacheDir.exists()) cacheDir.deleteRecursively()
+                                    ExoPlayerManager.clearCache(context)
                                     calculateCache()
                                     Toast.makeText(context, "کش ویدیو با موفقیت پاک شد", Toast.LENGTH_SHORT).show()
                                 }
@@ -400,7 +449,7 @@ fun SettingsScreen(
                                 Text(
                                     text = "تاریخچه قسمت‌های دیده‌شده",
                                     style = CCloudTypography.BodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = Color.White
+                                    color = CCloudColors.TextPrimary
                                 )
                                 Text(
                                     text = "$watchedCount قسمت ذخیره شده",
@@ -432,9 +481,13 @@ fun SettingsScreen(
                 )
                 Spacer(modifier = Modifier.height(6.dp))
 
+                // Nothing below the storage card is interactive, and a remote
+                // only scrolls a list to reach a focus target. Without a cursor
+                // here the about section stayed below the fold for good.
                 GlassBox(
                     shape = RoundedCornerShape(14.dp),
                     backgroundColor = CCloudColors.GlassSurfaceElevated,
+                    enableDpadFocus = isTv,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -446,7 +499,7 @@ fun SettingsScreen(
                         Text(
                             text = "CCloud+ نسخه ۲.۰.۱",
                             style = CCloudTypography.TitleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White
+                            color = CCloudColors.TextPrimary
                         )
                         Text(
                             text = "طراحی و توسعه‌یافته توسط فرشید رضایی",
@@ -459,13 +512,13 @@ fun SettingsScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(Color.White.copy(alpha = 0.05f), RoundedCornerShape(10.dp))
+                                .background(CCloudTheme.colors.background, RoundedCornerShape(10.dp))
                                 .padding(12.dp)
                         ) {
                             Text(
                                 text = "با تقدیر و سپاس ویژه از حسین پیرا (code3-dev) خالق و بنیان‌گذار اولیه پروژه ارزشمند CCloud برای جامعه متن‌باز فارسی.",
                                 style = CCloudTypography.BodySmall,
-                                color = CCloudColors.TextMuted,
+                                color = CCloudColors.TextSecondary,
                                 lineHeight = 19.sp
                             )
                         }
@@ -478,12 +531,12 @@ fun SettingsScreen(
         if (showThemeDialog) {
             AlertDialog(
                 onDismissRequest = { showThemeDialog = false },
-                containerColor = CCloudColors.SurfaceDark,
+                containerColor = CCloudColors.OnDarkSurface,
                 title = {
                     Text(
                         text = "انتخاب حالت تم",
                         style = CCloudTypography.TitleMedium,
-                        color = Color.White
+                        color = CCloudColors.OnDarkPrimary
                     )
                 },
                 text = {
@@ -494,7 +547,7 @@ fun SettingsScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(if (isCurrent) CCloudColors.GlassSurfaceElevated else Color.Transparent)
+                                    .background(if (isCurrent) CCloudColors.OnDarkSurfaceElevated else Color.Transparent)
                                     .clickable {
                                         selectedThemeMode = mode
                                         ThemeManager.setThemeMode(context, mode)
@@ -508,7 +561,7 @@ fun SettingsScreen(
                                 Text(
                                     text = mode.titleFa,
                                     style = CCloudTypography.BodyMedium,
-                                    color = if (isCurrent) CCloudColors.AccentRed else Color.White
+                                    color = if (isCurrent) CCloudColors.AccentRed else CCloudColors.OnDarkPrimary
                                 )
                                 if (isCurrent) {
                                     Icon(
@@ -523,7 +576,7 @@ fun SettingsScreen(
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { showThemeDialog = false }) {
+                    TvTextButton(onClick = { showThemeDialog = false }) {
                         Text("بستن", color = CCloudColors.AccentRed)
                     }
                 }
@@ -534,25 +587,25 @@ fun SettingsScreen(
         if (showSubtitleDialog) {
             AlertDialog(
                 onDismissRequest = { showSubtitleDialog = false },
-                containerColor = CCloudColors.SurfaceDark,
+                containerColor = CCloudColors.OnDarkSurface,
                 title = {
                     Text(
                         text = "تنظیمات زیرنویس",
                         style = CCloudTypography.TitleMedium,
-                        color = Color.White
+                        color = CCloudColors.OnDarkPrimary
                     )
                 },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         // Font size
-                        Text("اندازه قلم:", style = CCloudTypography.BodyMedium, color = Color.White)
+                        Text("اندازه قلم:", style = CCloudTypography.BodyMedium, color = CCloudColors.OnDarkPrimary)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(16f to "کوچک", 22f to "متوسط", 28f to "بزرگ").forEach { (sz, label) ->
                                 val isCur = subtitleSettings.textSize == sz
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(8.dp))
-                                        .background(if (isCur) CCloudColors.AccentRed else CCloudColors.GlassSurface)
+                                        .background(if (isCur) CCloudColors.AccentRed else CCloudColors.OnDarkSurfaceElevated)
                                         .clickable {
                                             val updated = subtitleSettings.copy(textSize = sz)
                                             subtitleSettings = updated
@@ -560,20 +613,20 @@ fun SettingsScreen(
                                         }
                                         .padding(horizontal = 14.dp, vertical = 7.dp)
                                 ) {
-                                    Text(label, color = if (isCur) Color.White else CCloudColors.TextSecondary)
+                                    Text(label, color = if (isCur) Color.White else CCloudColors.OnDarkSecondary)
                                 }
                             }
                         }
 
                         // Color
-                        Text("رنگ متن:", style = CCloudTypography.BodyMedium, color = Color.White)
+                        Text("رنگ متن:", style = CCloudTypography.BodyMedium, color = CCloudColors.OnDarkPrimary)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(android.graphics.Color.WHITE to "سفید", android.graphics.Color.YELLOW to "زرد").forEach { (clr, label) ->
                                 val isCur = subtitleSettings.textColor == clr
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(8.dp))
-                                        .background(if (isCur) CCloudColors.AccentRed else CCloudColors.GlassSurface)
+                                        .background(if (isCur) CCloudColors.AccentRed else CCloudColors.OnDarkSurfaceElevated)
                                         .clickable {
                                             val updated = subtitleSettings.copy(textColor = clr)
                                             subtitleSettings = updated
@@ -581,14 +634,14 @@ fun SettingsScreen(
                                         }
                                         .padding(horizontal = 14.dp, vertical = 7.dp)
                                 ) {
-                                    Text(label, color = if (isCur) Color.White else CCloudColors.TextSecondary)
+                                    Text(label, color = if (isCur) Color.White else CCloudColors.OnDarkSecondary)
                                 }
                             }
                         }
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { showSubtitleDialog = false }) {
+                    TvTextButton(onClick = { showSubtitleDialog = false }) {
                         Text("بستن", color = CCloudColors.AccentRed)
                     }
                 }
@@ -599,12 +652,12 @@ fun SettingsScreen(
         if (showDnsDialog) {
             AlertDialog(
                 onDismissRequest = { showDnsDialog = false },
-                containerColor = CCloudColors.SurfaceDark,
+                containerColor = CCloudColors.OnDarkSurface,
                 title = {
                     Text(
                         text = "انتخاب دی‌ان‌اس تحریم‌شکن (DoH)",
                         style = CCloudTypography.TitleMedium,
-                        color = Color.White
+                        color = CCloudColors.OnDarkPrimary
                     )
                 },
                 text = {
@@ -615,7 +668,7 @@ fun SettingsScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(if (isCurrent) CCloudColors.GlassSurfaceElevated else Color.Transparent)
+                                    .background(if (isCurrent) CCloudColors.OnDarkSurfaceElevated else Color.Transparent)
                                     .clickable {
                                         selectedDns = preset
                                         OkHttpClientProvider.setDnsPreset(preset)
@@ -629,7 +682,7 @@ fun SettingsScreen(
                                 Text(
                                     text = preset.titleFa,
                                     style = CCloudTypography.BodyMedium,
-                                    color = if (isCurrent) CCloudColors.AccentRed else Color.White
+                                    color = if (isCurrent) CCloudColors.AccentRed else CCloudColors.OnDarkPrimary
                                 )
                                 if (isCurrent) {
                                     Icon(
@@ -644,10 +697,46 @@ fun SettingsScreen(
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { showDnsDialog = false }) {
+                    TvTextButton(onClick = { showDnsDialog = false }) {
                         Text("بستن", color = CCloudColors.AccentRed)
                     }
                 }
+            )
+        }
+    }
+}
+
+/**
+ * One option of a numeric settings row (seek step, cache budget).
+ *
+ * Goes through [GlassBox] so the chip carries the same focus ring, wash and
+ * scale as the cards above it; a bare `clickable` box showed nothing at all when
+ * the remote landed on it.
+ */
+@Composable
+private fun SettingsChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    fillWidth: Boolean = false
+) {
+    GlassBox(
+        modifier = modifier,
+        shape = RoundedCornerShape(8.dp),
+        backgroundColor = if (selected) CCloudColors.AccentRed else CCloudColors.GlassSurface,
+        borderColor = if (selected) CCloudColors.AccentRed else CCloudColors.GlassBorder,
+        onClick = onClick
+    ) {
+        Box(
+            modifier = (if (fillWidth) Modifier.fillMaxWidth() else Modifier)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = CCloudTypography.LabelSmall,
+                color = if (selected) Color.White else CCloudColors.TextSecondary
             )
         }
     }

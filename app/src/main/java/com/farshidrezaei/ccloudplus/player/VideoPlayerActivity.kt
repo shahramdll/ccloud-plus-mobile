@@ -21,16 +21,25 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.widget.FrameLayout
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,44 +47,55 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.BrightnessMedium
 import androidx.compose.material.icons.filled.Forward
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
@@ -93,9 +113,16 @@ import com.farshidrezaei.ccloudplus.data.model.SubtitleSettings
 import com.farshidrezaei.ccloudplus.data.model.VideoPlayerSettings
 import com.farshidrezaei.ccloudplus.data.model.FontSettings
 import com.farshidrezaei.ccloudplus.data.model.WatchedEpisode
+import com.farshidrezaei.ccloudplus.core.utils.DeviceUtils
 import com.farshidrezaei.ccloudplus.core.utils.StorageUtils
 import com.farshidrezaei.ccloudplus.core.theme.CCloudColors
 import com.farshidrezaei.ccloudplus.core.theme.FontManager
+import com.farshidrezaei.ccloudplus.core.theme.TvDimens
+import com.farshidrezaei.ccloudplus.ui.components.RequestInitialTvFocus
+import com.farshidrezaei.ccloudplus.ui.components.TvFocusIndication
+import com.farshidrezaei.ccloudplus.ui.components.TvTextButton
+import com.farshidrezaei.ccloudplus.ui.components.tvFocusFrame
+import com.farshidrezaei.ccloudplus.ui.components.tvFocusScale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -111,13 +138,23 @@ fun PlayerView.setSubtitleTextSize(spSize: Float) {
     subtitleView?.setFixedTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, pixels)
 }
 
+// Orange of the permanent progress hairline: warm enough to read against a
+// bright frame, and it never competes with the red of the focused control.
+private val PlayerProgressOrange = Color(0xFFFF7A00)
+
+// Extension function to move the captions away from the bottom edge
+fun PlayerView.setSubtitlePosition(bottomPaddingPercent: Int) {
+    // The fraction is of the view height, so one setting behaves the same on a
+    // phone and on the 1080p box the user actually watches on.
+    subtitleView?.setBottomPaddingFraction(bottomPaddingPercent.coerceIn(0, 100) / 100f)
+}
+
 // Extension function to set subtitle colors and font
 fun PlayerView.setSubtitleColors(settings: SubtitleSettings, typeface: Typeface? = null) {
     // Create a custom CaptionStyleCompat with the typeface
-    // Use transparent background as default
     val style = CaptionStyleCompat(
         settings.textColor,
-        android.graphics.Color.TRANSPARENT, // Always use transparent background
+        settings.backgroundColor,
         settings.borderColor,
         CaptionStyleCompat.EDGE_TYPE_OUTLINE,
         settings.borderColor,
@@ -164,6 +201,21 @@ class VideoPlayerActivity : ComponentActivity() {
     private var playerInitialized = false
     private var isActivityResumed = false
     private var hasMarkedAsWatched = false
+
+    /** True once the activity left the foreground; see [onResume]. */
+    private var hasPausedOnce = false
+
+    /** Mirrors the Compose overlay state so key handling knows who owns the D-pad. */
+    private var controlsVisible = false
+
+    /** Bumped to ask the overlay to appear after a D-pad press on a bare video. */
+    private var showControlsSignal by mutableIntStateOf(0)
+
+    /**
+     * Step of the remote's fast-forward and rewind keys, read once in onCreate
+     * because the key handler runs on the UI thread for every repeat.
+     */
+    private var seekStepMs = 10_000L
     
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -182,27 +234,53 @@ class VideoPlayerActivity : ComponentActivity() {
         val mediaId = intent.getIntExtra("media_id", 0)
         val mediaType = intent.getStringExtra("media_type") ?: "movie"
         val mediaPoster = intent.getStringExtra("media_poster") ?: ""
-        val seekTo = intent.getLongExtra("seek_to", 0L)
+        // A film the viewer already started opens where he left it. The
+        // continue-watching card passes an explicit position, which wins over
+        // the stored one.
+        val seekTo = intent.getLongExtra("seek_to", 0L).takeIf { it > 0L }
+            ?: StorageUtils.findResumePosition(this, mediaId, mediaType, videoUrl)
         seriesId = intent.getIntExtra(EXTRA_SERIES_ID, -1).takeIf { it != -1 }
         seasonId = intent.getIntExtra(EXTRA_SEASON_ID, -1).takeIf { it != -1 }
         episodeId = intent.getIntExtra(EXTRA_EPISODE_ID, -1).takeIf { it != -1 }
+
+        try {
+            seekStepMs = StorageUtils.loadVideoPlayerSettings(this).seekTimeSeconds * 1000L
+        } catch (e: Exception) {
+            // Keep the default step when the settings cannot be read.
+        }
         
         if (videoUrl != null) {
+            // Only the film in front of the viewer is worth keeping on disk: a
+            // different stream wipes the previous cache before the player opens
+            // it, so the box never fills up with episodes nobody replays.
+            try {
+                ExoPlayerManager.openMediaSession(this, videoUrl!!)
+            } catch (e: Exception) {
+                // A cache that cannot be prepared must not stop playback.
+            }
+
             setContent {
-                VideoPlayerScreen(
-                    videoUrl = videoUrl!!,
-                    videoTitle = videoTitle,
-                    mediaId = mediaId,
-                    mediaType = mediaType,
-                    mediaPoster = mediaPoster,
-                    seekTo = seekTo,
-                    seriesId = seriesId,
-                    seasonId = seasonId,
-                    episodeId = episodeId,
-                    onBack = this::finish
-                ) { player ->
-                    exoPlayer = player
-                    playerInitialized = true
+                // The player is its own activity, so it needs the app-wide focus
+                // cue: without it the rows of the track dialog and the dropdown
+                // items could take the remote without showing where it went.
+                CompositionLocalProvider(LocalIndication provides TvFocusIndication) {
+                    VideoPlayerScreen(
+                        videoUrl = videoUrl!!,
+                        videoTitle = videoTitle,
+                        mediaId = mediaId,
+                        mediaType = mediaType,
+                        mediaPoster = mediaPoster,
+                        seekTo = seekTo,
+                        seriesId = seriesId,
+                        seasonId = seasonId,
+                        episodeId = episodeId,
+                        onBack = this::finish,
+                        onControlsVisibilityChanged = { controlsVisible = it },
+                        showControlsSignal = showControlsSignal,
+                    ) { player ->
+                        exoPlayer = player
+                        playerInitialized = true
+                    }
                 }
             }
         } else {
@@ -213,10 +291,13 @@ class VideoPlayerActivity : ComponentActivity() {
     // Handle TV remote control key events
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
         try {
-            exoPlayer?.let { player ->
+            val player = exoPlayer
+            if (player != null) {
+                // Playback keys act on the film and on nothing else: pressing
+                // play/pause or ff/rw must not summon the overlay or a seek
+                // badge, so the viewer keeps the picture he is watching.
                 when (keyCode) {
-                    android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
-                    android.view.KeyEvent.KEYCODE_DPAD_CENTER -> {
+                    android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
                         player.playWhenReady = !player.playWhenReady
                         return true
                     }
@@ -228,18 +309,34 @@ class VideoPlayerActivity : ComponentActivity() {
                         player.playWhenReady = false
                         return true
                     }
-                    android.view.KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        val newPosition = (player.currentPosition - 10000).coerceAtLeast(0L) // Rewind 10 seconds
-                        player.seekTo(newPosition)
+                    android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                        // Holding the key repeats this, so the film advances step
+                        // by step instead of one leap.
+                        val duration = player.duration
+                        val target = player.currentPosition + seekStepMs
+                        player.seekTo(if (duration > 0) target.coerceAtMost(duration) else target)
                         return true
                     }
+                    android.view.KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                        player.seekTo((player.currentPosition - seekStepMs).coerceAtLeast(0L))
+                        return true
+                    }
+                }
+
+                // While the overlay is on screen the D-pad belongs to Compose:
+                // swallowing it here would make the focused buttons unreachable
+                // and would stop the user from ever leaving "play".
+                if (controlsVisible) return super.onKeyDown(keyCode, event)
+
+                // Overlay hidden: the first press brings it back, the way every
+                // other 10-foot player behaves.
+                when (keyCode) {
+                    android.view.KeyEvent.KEYCODE_DPAD_CENTER,
+                    android.view.KeyEvent.KEYCODE_DPAD_UP,
+                    android.view.KeyEvent.KEYCODE_DPAD_DOWN,
+                    android.view.KeyEvent.KEYCODE_DPAD_LEFT,
                     android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        val newPosition = (player.currentPosition + 10000).coerceAtMost(player.duration) // Forward 10 seconds
-                        player.seekTo(newPosition)
-                        return true
-                    }
-                    android.view.KeyEvent.KEYCODE_BACK -> {
-                        finish()
+                        showControlsSignal++
                         return true
                     }
                 }
@@ -313,10 +410,11 @@ class VideoPlayerActivity : ComponentActivity() {
             // Ignore fullscreen errors
         }
         
-        // Player will remain paused until user manually starts it
+        // A film opens on the frame the viewer left it on and keeps playing.
+        // Only a return from the background waits for the remote, so switching
+        // apps does not restart the sound on top of whatever comes back.
         try {
-            if (playerInitialized && exoPlayer != null) {
-                // Keep player paused - let user manually start playback
+            if (hasPausedOnce && playerInitialized && exoPlayer != null) {
                 exoPlayer?.playWhenReady = false
             }
         } catch (e: Exception) {
@@ -327,6 +425,7 @@ class VideoPlayerActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         isActivityResumed = false
+        hasPausedOnce = true
         
         // Stop player completely when activity pauses (app switch or screen off)
         try {
@@ -353,14 +452,24 @@ fun VideoPlayerScreen(
     seasonId: Int?,
     episodeId: Int?,
     onBack: () -> Unit,
+    onControlsVisibilityChanged: (Boolean) -> Unit = {},
+    showControlsSignal: Int = 0,
     onPlayerReady: (ExoPlayer) -> Unit
 ) {
     val context = LocalContext.current
+    val isTv = remember { DeviceUtils.isTv(context) }
     var isPlaying by remember { mutableStateOf(true) }
     var currentPosition by remember { mutableStateOf(0L) }
     var duration by remember { mutableStateOf(0L) }
-    var showControls by remember { mutableStateOf(true) }
+    // The overlay starts hidden: the picture is what the viewer came for, and
+    // the first D-pad press is what asks for the controls.
+    var showControls by remember { mutableStateOf(false) }
+    /** The overlay's default landing spot for the remote's focus. */
+    val playPauseFocusRequester = remember { FocusRequester() }
     var isSeeking by remember { mutableStateOf(false) }
+    /** The seek bar takes the remote too, so it needs a focus cue of its own. */
+    val seekInteractionSource = remember { MutableInteractionSource() }
+    val seekBarFocused by seekInteractionSource.collectIsFocusedAsState()
     var playerError by remember { mutableStateOf<String?>(null) }
     var isRetrying by remember { mutableStateOf(false) }
     var showForwardIndicator by remember { mutableStateOf(false) }
@@ -375,6 +484,7 @@ fun VideoPlayerScreen(
     
     // Track selection state
     var showTrackSelectionDialog by remember { mutableStateOf(false) }
+    var showSubtitleStyleDialog by remember { mutableStateOf(false) }
     var currentTracks by remember { mutableStateOf(Tracks.EMPTY) }
     var trackSelector by remember { mutableStateOf<DefaultTrackSelector?>(null) }
     
@@ -421,11 +531,23 @@ fun VideoPlayerScreen(
     }
     
     // Load subtitle settings
-    val subtitleSettings = remember(context) {
+    var subtitleSettings by remember(context) {
+        mutableStateOf(
+            try {
+                StorageUtils.loadSubtitleSettings(context)
+            } catch (e: Exception) {
+                SubtitleSettings.getDefaultSettings(context)
+            }
+        )
+    }
+
+    // Persists a subtitle change and applies it to the captions right away.
+    val applySubtitleSettings: (SubtitleSettings) -> Unit = { updated ->
+        subtitleSettings = updated
         try {
-            StorageUtils.loadSubtitleSettings(context)
+            StorageUtils.saveSubtitleSettings(context, updated)
         } catch (e: Exception) {
-            SubtitleSettings.getDefaultSettings(context)
+            // A failed save must not interrupt playback.
         }
     }
     
@@ -437,6 +559,13 @@ fun VideoPlayerScreen(
             
             ExoPlayer.Builder(context)
                 .setTrackSelector(selector)
+                .let { builder ->
+                    // Draw the stream from the disk cache so seeking back or
+                    // replaying costs no traffic. Best effort: when the cache
+                    // cannot be opened the plain player still plays.
+                    runCatching { ExoPlayerManager.withMediaCache(builder, context) }
+                        .getOrDefault(builder)
+                }
                 .build().apply {
                     try {
                         setMediaItem(MediaItem.fromUri(Uri.parse(videoUrl)))
@@ -483,6 +612,11 @@ fun VideoPlayerScreen(
         if (!hasResumedSeek && seekTo > 0 && duration > 0) {
             hasResumedSeek = true
             exoPlayer?.seekTo(seekTo)
+            // Resuming means playing: the seek itself starves the buffer for a
+            // moment, and a paused player would leave the viewer looking at the
+            // frame he came back for instead of watching from it.
+            exoPlayer?.playWhenReady = true
+            isPlaying = true
         }
     }
 
@@ -571,9 +705,13 @@ fun VideoPlayerScreen(
         object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 // Only update isPlaying if we're not currently seeking
-                if (!isSeeking) {
-                    isPlaying = playing
-                }
+                if (isSeeking) return
+                // A buffer starve (right after the resume seek, for instance)
+                // reports "not playing" although the viewer asked for
+                // playback; mirroring it would stop the film on the frame it
+                // was resumed from.
+                if (!playing && exoPlayer?.playbackState == Player.STATE_BUFFERING) return
+                isPlaying = playing
             }
             
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -690,11 +828,35 @@ fun VideoPlayerScreen(
         }
     }
     
+    // Keep the activity informed, so it knows whether the D-pad belongs to Compose.
+    LaunchedEffect(showControls) {
+        onControlsVisibilityChanged(showControls)
+    }
+
+    // The activity asks for the overlay back after a D-pad press on a bare video.
+    LaunchedEffect(showControlsSignal) {
+        if (showControlsSignal > 0) showControls = true
+    }
+
+    // A dialog owns the remote, so the overlay it sits on must stay on screen
+    // for the whole edit instead of timing out underneath it.
+    LaunchedEffect(showSubtitleStyleDialog) {
+        if (showSubtitleStyleDialog) showControls = true
+    }
+
+    // Land the remote on play/pause every time the overlay appears.
+    RequestInitialTvFocus(playPauseFocusRequester, enabled = isTv && showControls)
+
+    // BACK hides the overlay first; only a second press leaves the player.
+    BackHandler(enabled = isTv && showControls) {
+        showControls = false
+    }
+
     // Hide controls after a delay
-    LaunchedEffect(showControls, isPlaying) {
+    LaunchedEffect(showControls, isPlaying, isSeeking, showSubtitleStyleDialog) {
         try {
-            if (showControls && isPlaying) {
-                delay(3000) // Hide controls after 3 seconds
+            if (showControls && isPlaying && !isSeeking && !showSubtitleStyleDialog) {
+                delay(if (isTv) 7000 else 3000) // TV keeps the controls a little longer
                 showControls = false
             }
         } catch (e: Exception) {
@@ -852,6 +1014,7 @@ fun VideoPlayerScreen(
                         // Set subtitle styling with custom font
                         setSubtitleTextSize(subtitleSettings.textSize)
                         setSubtitleColors(subtitleSettings, customTypeface)
+                        setSubtitlePosition(subtitleSettings.bottomPaddingPercent)
                     }
                 } catch (e: Exception) {
                     // Return a simple view if PlayerView fails to initialize
@@ -867,6 +1030,7 @@ fun VideoPlayerScreen(
                         playerView.resizeMode = resizeMode
                         playerView.setSubtitleTextSize(subtitleSettings.textSize)
                         playerView.setSubtitleColors(subtitleSettings, customTypeface)
+                        playerView.setSubtitlePosition(subtitleSettings.bottomPaddingPercent)
                     }
                 } catch (e: Exception) {
                     // Ignore update errors
@@ -933,28 +1097,20 @@ fun VideoPlayerScreen(
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.5f))
             ) {
-                // Top bar with back button, video title and settings
+                // Top bar with back button, video title and settings. It starts a
+                // little lower so the permanent progress strip owns the very top
+                // edge instead of sharing the corner with the settings button.
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp)
+                        .padding(start = 16.dp, end = 16.dp, top = 32.dp, bottom = 16.dp)
                 ) {
-                    IconButton(
+                    PlayerIconButton(
                         onClick = onBack,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .background(
-                                color = Color.Black.copy(alpha = 0.7f),
-                                shape = androidx.compose.foundation.shape.CircleShape
-                            )
-                            .align(Alignment.CenterStart)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = Color.White
-                        )
-                    }
+                        contentDescription = "Back",
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        modifier = Modifier.align(Alignment.CenterStart)
+                    )
 
                     if (videoTitle.isNotBlank()) {
                         Text(
@@ -970,22 +1126,12 @@ fun VideoPlayerScreen(
                     }
 
                     // Settings button in top right corner
-                    IconButton(
+                    PlayerIconButton(
                         onClick = { showTrackSelectionDialog = true },
-                        modifier = Modifier
-                            .size(44.dp)
-                            .background(
-                                color = Color.Black.copy(alpha = 0.7f),
-                                shape = androidx.compose.foundation.shape.CircleShape
-                            )
-                            .align(Alignment.CenterEnd)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = "Settings",
-                            tint = Color.White
-                        )
-                    }
+                        contentDescription = "Settings",
+                        icon = Icons.Default.Settings,
+                        modifier = Modifier.align(Alignment.CenterEnd)
+                    )
                 }
 
                 // Middle 10s Rewind - Play/Pause - 10s Forward controls
@@ -1000,7 +1146,7 @@ fun VideoPlayerScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         // Rewind 10s
-                        IconButton(
+                        PlayerIconButton(
                             onClick = {
                                 exoPlayer?.let { p ->
                                     val newPos = (p.currentPosition - 10000L).coerceAtLeast(0L)
@@ -1008,41 +1154,23 @@ fun VideoPlayerScreen(
                                     currentPosition = newPos
                                 }
                             },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .background(
-                                    color = Color.Black.copy(alpha = 0.6f),
-                                    shape = androidx.compose.foundation.shape.CircleShape
-                                )
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Replay,
-                                contentDescription = "Rewind 10s",
-                                tint = Color.White,
-                                modifier = Modifier.size(28.dp)
-                            )
-                        }
+                            contentDescription = "Rewind 10s",
+                            icon = Icons.Default.Replay
+                        )
 
                         // Play / Pause in signature CCloud+ Red
-                        IconButton(
+                        PlayerIconButton(
                             onClick = { isPlaying = !isPlaying },
-                            modifier = Modifier
-                                .size(64.dp)
-                                .background(
-                                    color = CCloudColors.AccentRed,
-                                    shape = androidx.compose.foundation.shape.CircleShape
-                                )
-                        ) {
-                            Icon(
-                                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                contentDescription = if (isPlaying) "Pause" else "Play",
-                                tint = Color.White,
-                                modifier = Modifier.size(36.dp)
-                            )
-                        }
+                            contentDescription = if (isPlaying) "Pause" else "Play",
+                            icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            buttonSize = 64.dp,
+                            iconSize = 34.dp,
+                            backgroundColor = CCloudColors.AccentRed,
+                            focusRequester = playPauseFocusRequester
+                        )
 
                         // Forward 10s
-                        IconButton(
+                        PlayerIconButton(
                             onClick = {
                                 exoPlayer?.let { p ->
                                     val newPos = (p.currentPosition + 10000L).coerceAtMost(duration)
@@ -1050,20 +1178,9 @@ fun VideoPlayerScreen(
                                     currentPosition = newPos
                                 }
                             },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .background(
-                                    color = Color.Black.copy(alpha = 0.6f),
-                                    shape = androidx.compose.foundation.shape.CircleShape
-                                )
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Forward,
-                                contentDescription = "Forward 10s",
-                                tint = Color.White,
-                                modifier = Modifier.size(28.dp)
-                            )
-                        }
+                            contentDescription = "Forward 10s",
+                            icon = Icons.Default.Forward
+                        )
                     }
                 }
 
@@ -1115,7 +1232,13 @@ fun VideoPlayerScreen(
                                 activeTrackColor = CCloudColors.AccentRed,
                                 inactiveTrackColor = Color.White.copy(alpha = 0.3f)
                             ),
-                            modifier = Modifier.fillMaxWidth()
+                            interactionSource = seekInteractionSource,
+                            // The bar itself shows nothing while focused, so the
+                            // remote would appear to have vanished between the
+                            // play button and the bottom row.
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tvFocusFrame(seekBarFocused, RoundedCornerShape(8.dp), washAlpha = 0f)
                         )
                     }
                     
@@ -1169,18 +1292,10 @@ fun VideoPlayerScreen(
                         // Video speed controls
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color.Black.copy(alpha = 0.6f))
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Box {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .clickable { showSpeedDropdown = true }
-                                        .padding(4.dp)
-                                ) {
+                                PlayerChip(onClick = { showSpeedDropdown = true }) {
                                     Icon(
                                         imageVector = Icons.Default.Speed,
                                         contentDescription = "Playback speed",
@@ -1224,18 +1339,35 @@ fun VideoPlayerScreen(
                             Spacer(modifier = Modifier.width(4.dp))
                             
                             // Normal speed button
-                            Text(
-                                text = "Normal",
-                                color = if (playbackSpeed == 1.0f) MaterialTheme.colorScheme.primary else Color.White,
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = if (playbackSpeed == 1.0f) FontWeight.Bold else FontWeight.Normal,
-                                modifier = Modifier
-                                    .clickable { playbackSpeed = 1.0f }
-                                    .padding(4.dp),
-                                fontFamily = FontManager.loadFontFamily(context, fontSettings.fontType)
-                            )
+                            PlayerChip(onClick = { playbackSpeed = 1.0f }) {
+                                Text(
+                                    text = "Normal",
+                                    color = if (playbackSpeed == 1.0f) MaterialTheme.colorScheme.primary else Color.White,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = if (playbackSpeed == 1.0f) FontWeight.Bold else FontWeight.Normal,
+                                    fontFamily = FontManager.loadFontFamily(context, fontSettings.fontType)
+                                )
+                            }
                         }
                         
+                        // Subtitle look and position, changed live while playing
+                        PlayerChip(onClick = { showSubtitleStyleDialog = true }) {
+                            Icon(
+                                imageVector = Icons.Default.Subtitles,
+                                contentDescription = "Subtitle style",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "زیرنویس",
+                                color = Color.White,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
                         // Aspect Ratio button
                         val aspectLabel = when (resizeMode) {
                             AspectRatioFrameLayout.RESIZE_MODE_FIT -> "تناسب"
@@ -1243,18 +1375,14 @@ fun VideoPlayerScreen(
                             AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "زوم"
                             else -> "تناسب"
                         }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color.Black.copy(alpha = 0.6f))
-                                .clickable {
-                                    resizeMode = when (resizeMode) {
-                                        AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-                                        AspectRatioFrameLayout.RESIZE_MODE_FILL -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                                        else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-                                    }
+                        PlayerChip(
+                            onClick = {
+                                resizeMode = when (resizeMode) {
+                                    AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                                    AspectRatioFrameLayout.RESIZE_MODE_FILL -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                    else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
                                 }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                            }
                         ) {
                             Text(
                                 text = aspectLabel,
@@ -1276,7 +1404,57 @@ fun VideoPlayerScreen(
                 }
             }
         }
-        
+
+        // Permanent playback strip. It is glued to the top edge and never fades:
+        // where the film stands and how much of it is left have to be readable
+        // without summoning the overlay first. Laid out left to right on purpose,
+        // so the remaining time keeps sitting in the physical right corner.
+        val progressFraction = if (duration > 0) {
+            (currentPosition.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+        } else 0f
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(Color.White.copy(alpha = 0.16f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progressFraction)
+                            .height(3.dp)
+                            .background(PlayerProgressOrange)
+                    )
+                }
+                Text(
+                    text = "− " + formatTime((duration - currentPosition).coerceAtLeast(0L)),
+                    color = Color.White,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = FontManager.loadFontFamily(context, fontSettings.fontType),
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .padding(top = 6.dp, end = 20.dp)
+                        .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                )
+            }
+        }
+
+        // Subtitle look dialog
+        if (showSubtitleStyleDialog) {
+            SubtitleStyleDialog(
+                settings = subtitleSettings,
+                onChange = applySubtitleSettings,
+                onDismiss = { showSubtitleStyleDialog = false }
+            )
+        }
+
         // Track selection dialog
         if (showTrackSelectionDialog) {
             TrackSelectionDialog(
@@ -1286,6 +1464,93 @@ fun VideoPlayerScreen(
             )
         }
     }
+}
+
+/**
+ * Circular player button that behaves on a remote.
+ *
+ * Material's IconButton draws no focus indicator, so a D-pad user cannot tell
+ * which control is active. This one keeps a single focus target per button and
+ * adds a ring plus a small scale while focused.
+ */
+@Composable
+private fun PlayerIconButton(
+    onClick: () -> Unit,
+    contentDescription: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    buttonSize: Dp = 44.dp,
+    iconSize: Dp = 24.dp,
+    backgroundColor: Color = Color.Black.copy(alpha = 0.7f),
+    focusRequester: FocusRequester? = null
+) {
+    val localContext = LocalContext.current
+    val isTv = remember(localContext) { DeviceUtils.isTv(localContext) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+
+    Box(
+        modifier = modifier
+            .size(buttonSize)
+            .tvFocusScale(if (focused) TvDimens.FocusScaleButton else 1f)
+            .clip(CircleShape)
+            .background(if (focused) CCloudColors.GlassSurfaceHover else backgroundColor)
+            // A `0.dp` stroke still paints a hairline, so the ring is only
+            // appended while the remote is on the button.
+            .then(
+                if (focused) {
+                    Modifier.border(TvDimens.FocusBorderWidth, CCloudColors.GlassBorderFocus, CircleShape)
+                } else Modifier
+            )
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = if (isTv) null else LocalIndication.current,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = Color.White,
+            modifier = Modifier.size(iconSize)
+        )
+    }
+}
+
+/** Small focusable pill used by the speed and aspect-ratio selectors. */
+@Composable
+private fun PlayerChip(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable RowScope.() -> Unit
+) {
+    val localContext = LocalContext.current
+    val isTv = remember(localContext) { DeviceUtils.isTv(localContext) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(12.dp)
+
+    Row(
+        modifier = modifier
+            .tvFocusScale(if (focused) TvDimens.FocusScaleButton else 1f)
+            .clip(shape)
+            .background(if (focused) CCloudColors.GlassSurfaceHover else Color.Black.copy(alpha = 0.6f))
+            .then(
+                if (focused) {
+                    Modifier.border(TvDimens.FocusBorderWidth, CCloudColors.GlassBorderFocus, shape)
+                } else Modifier
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = if (isTv) null else LocalIndication.current,
+                onClick = onClick
+            )
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content
+    )
 }
 
 @Composable
@@ -1540,11 +1805,299 @@ fun TrackSelectionDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
+            TvTextButton(onClick = onDismiss) {
                 Text("Close", color = MaterialTheme.colorScheme.primary)
             }
         }
     )
+}
+
+/** A caption color offered in the player's subtitle dialog. */
+private data class SubtitleColorOption(val label: String, val argb: Int)
+
+private val SubtitleTextColorOptions = listOf(
+    SubtitleColorOption("زرد", android.graphics.Color.YELLOW),
+    SubtitleColorOption("سفید", android.graphics.Color.WHITE),
+    SubtitleColorOption("آبی", android.graphics.Color.CYAN),
+    SubtitleColorOption("سبز", android.graphics.Color.GREEN),
+    SubtitleColorOption("نارنجی", android.graphics.Color.rgb(255, 152, 0))
+)
+
+private val SubtitleBackgroundOptions = listOf(
+    SubtitleColorOption("بی‌رنگ", android.graphics.Color.TRANSPARENT),
+    SubtitleColorOption("مشکی ۵۰٪", android.graphics.Color.argb(128, 0, 0, 0)),
+    SubtitleColorOption("مشکی ۷۵٪", android.graphics.Color.argb(191, 0, 0, 0)),
+    SubtitleColorOption("مشکی ۹۰٪", android.graphics.Color.argb(230, 0, 0, 0))
+)
+
+/**
+ * Caption look and position, edited on top of the playing film.
+ *
+ * Every change is applied to the captions immediately: judging a size or a
+ * color against a real frame beats guessing from a preview. The rows are plain
+ * focusable controls, so the remote walks through them like any other screen.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SubtitleStyleDialog(
+    settings: SubtitleSettings,
+    onChange: (SubtitleSettings) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        // The player has no Material theme around it, so the dialog is given the
+        // app's night surface explicitly: a light sheet would flash a dark room.
+        containerColor = Color(0xFF141418),
+        titleContentColor = Color.White,
+        textContentColor = Color.White,
+        title = {
+            Text(
+                text = "زیرنویس",
+                style = MaterialTheme.typography.headlineSmall,
+                color = Color.White
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                SubtitleStepperRow(
+                    label = "اندازه",
+                    value = "${settings.textSize.roundToInt()}",
+                    canDecrease = settings.textSize > SubtitleSettings.MIN_TEXT_SIZE,
+                    canIncrease = settings.textSize < SubtitleSettings.MAX_TEXT_SIZE,
+                    onDecrease = {
+                        onChange(
+                            settings.copy(
+                                textSize = (settings.textSize - SubtitleSettings.TEXT_SIZE_STEP)
+                                    .coerceAtLeast(SubtitleSettings.MIN_TEXT_SIZE)
+                            )
+                        )
+                    },
+                    onIncrease = {
+                        onChange(
+                            settings.copy(
+                                textSize = (settings.textSize + SubtitleSettings.TEXT_SIZE_STEP)
+                                    .coerceAtMost(SubtitleSettings.MAX_TEXT_SIZE)
+                            )
+                        )
+                    }
+                )
+
+                SubtitleStepperRow(
+                    label = "فاصله از پایین",
+                    value = "${settings.bottomPaddingPercent}٪",
+                    canDecrease = settings.bottomPaddingPercent > SubtitleSettings.MIN_BOTTOM_PADDING_PERCENT,
+                    canIncrease = settings.bottomPaddingPercent < SubtitleSettings.MAX_BOTTOM_PADDING_PERCENT,
+                    onDecrease = {
+                        onChange(
+                            settings.copy(
+                                bottomPaddingPercent = settings.bottomPaddingPercent -
+                                    SubtitleSettings.BOTTOM_PADDING_STEP_PERCENT
+                            )
+                        )
+                    },
+                    onIncrease = {
+                        onChange(
+                            settings.copy(
+                                bottomPaddingPercent = settings.bottomPaddingPercent +
+                                    SubtitleSettings.BOTTOM_PADDING_STEP_PERCENT
+                            )
+                        )
+                    }
+                )
+
+                SubtitleColorRow(
+                    title = "رنگ متن",
+                    options = SubtitleTextColorOptions,
+                    selected = settings.textColor,
+                    onSelect = { onChange(settings.copy(textColor = it)) }
+                )
+
+                SubtitleColorRow(
+                    title = "پس‌زمینه",
+                    options = SubtitleBackgroundOptions,
+                    selected = settings.backgroundColor,
+                    onSelect = { onChange(settings.copy(backgroundColor = it)) }
+                )
+            }
+        },
+        confirmButton = {
+            TvTextButton(onClick = onDismiss) {
+                Text("بستن", color = Color.White)
+            }
+        }
+    )
+}
+
+/** One labelled row of the subtitle dialog with − and + step buttons. */
+@Composable
+private fun SubtitleStepperRow(
+    label: String,
+    value: String,
+    canDecrease: Boolean,
+    canIncrease: Boolean,
+    onDecrease: () -> Unit,
+    onIncrease: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = CCloudColors.TextPrimary,
+            modifier = Modifier.weight(1f)
+        )
+        SubtitleStepButton(
+            icon = Icons.Default.Remove,
+            contentDescription = "$label کمتر",
+            enabled = canDecrease,
+            onClick = onDecrease
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.width(56.dp)
+        )
+        SubtitleStepButton(
+            icon = Icons.Default.Add,
+            contentDescription = "$label بیشتر",
+            enabled = canIncrease,
+            onClick = onIncrease
+        )
+    }
+}
+
+/** Round − / + button of the subtitle dialog, big enough to see from a sofa. */
+@Composable
+private fun SubtitleStepButton(
+    icon: ImageVector,
+    contentDescription: String,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val localContext = LocalContext.current
+    val isTv = remember(localContext) { DeviceUtils.isTv(localContext) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .background(
+                if (focused) CCloudColors.GlassSurfaceHover else CCloudColors.GlassSurface
+            )
+            .then(
+                if (focused) {
+                    Modifier.border(TvDimens.FocusBorderWidth, CCloudColors.GlassBorderFocus, CircleShape)
+                } else Modifier
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = if (isTv) null else LocalIndication.current,
+                enabled = enabled,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = Color.White.copy(alpha = if (enabled) 1f else 0.3f),
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+/** Swatch chips for one caption color choice. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SubtitleColorRow(
+    title: String,
+    options: List<SubtitleColorOption>,
+    selected: Int,
+    onSelect: (Int) -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            color = CCloudColors.TextPrimary
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            options.forEach { option ->
+                SubtitleColorChip(
+                    option = option,
+                    selected = selected == option.argb,
+                    onClick = { onSelect(option.argb) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SubtitleColorChip(
+    option: SubtitleColorOption,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val localContext = LocalContext.current
+    val isTv = remember(localContext) { DeviceUtils.isTv(localContext) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(10.dp)
+
+    Row(
+        modifier = Modifier
+            .clip(shape)
+            .background(
+                if (selected) CCloudColors.AccentRed else CCloudColors.GlassSurface
+            )
+            .then(
+                if (focused) {
+                    Modifier.border(TvDimens.FocusBorderWidth, CCloudColors.GlassBorderFocus, shape)
+                } else Modifier
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = if (isTv) null else LocalIndication.current,
+                onClick = onClick
+            )
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(14.dp)
+                .clip(CircleShape)
+                .background(Color(option.argb))
+                .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape)
+        )
+        Text(
+            text = option.label,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (selected) Color.White else CCloudColors.TextSecondary
+        )
+    }
 }
 
 fun formatTime(milliseconds: Long): String {

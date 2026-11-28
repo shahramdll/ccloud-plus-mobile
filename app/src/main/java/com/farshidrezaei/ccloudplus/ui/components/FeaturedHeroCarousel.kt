@@ -1,12 +1,10 @@
 package com.farshidrezaei.ccloudplus.ui.components
 
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -21,17 +19,26 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.compose.rememberAsyncImagePainter
 import com.farshidrezaei.ccloudplus.core.config.AppConstants
 import com.farshidrezaei.ccloudplus.core.theme.CCloudColors
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTypography
+import com.farshidrezaei.ccloudplus.core.utils.DescriptionUtils
+import com.farshidrezaei.ccloudplus.core.utils.DeviceUtils
 import com.farshidrezaei.ccloudplus.data.model.Movie
 import kotlinx.coroutines.delay
 
@@ -40,15 +47,21 @@ fun FeaturedHeroCarousel(
     featuredItems: List<Movie>,
     onPlayClick: (Movie) -> Unit,
     onDetailsClick: (Movie) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    initialFocusRequester: FocusRequester? = null
 ) {
     if (featuredItems.isEmpty()) return
 
+    val localContext = LocalContext.current
+    val isTv = remember(localContext) { DeviceUtils.isTv(localContext) }
     val items = remember(featuredItems) { featuredItems.take(6) }
     val pagerState = rememberPagerState(pageCount = { items.size })
 
-    // Auto-advance carousel every 7 seconds if not focused
-    LaunchedEffect(pagerState) {
+    // Auto-advance stops as soon as the user is on the banner, otherwise the
+    // artwork changes under the focused button while the poster is being read.
+    var actionsFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(pagerState, actionsFocused, items.size) {
+        if (actionsFocused || items.size <= 1) return@LaunchedEffect
         while (true) {
             delay(AppConstants.HERO_CAROUSEL_AUTO_SCROLL_SECONDS * 1000)
             val nextPage = (pagerState.currentPage + 1) % items.size
@@ -67,148 +80,56 @@ fun FeaturedHeroCarousel(
             modifier = Modifier.fillMaxSize()
         ) { page ->
             val movie = items[page]
-            val interactionSource = remember { MutableInteractionSource() }
-            val isFocused by interactionSource.collectIsFocusedAsState()
 
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clickable(
-                        interactionSource = interactionSource,
-                        indication = null,
-                        onClick = { onDetailsClick(movie) }
-                    )
-                    .focusable(interactionSource = interactionSource)
-            ) {
-                // Background Backdrop Image
-                AsyncImage(
-                    model = if (movie.cover.isNotBlank()) movie.cover else movie.image,
-                    contentDescription = movie.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
+            // Only the page on screen owns the requester: the pager composes
+            // neighbour pages, and two nodes sharing one FocusRequester is
+            // undefined. Pinning it to page 0 lost the remote whenever the
+            // banner had already advanced before the first payload landed.
+            val playFocusRequester =
+                if (page == pagerState.currentPage) initialFocusRequester else null
 
-                // Vignette Gradients (Both Vertical and Horizontal for cinema look)
-                Box(
+            if (isTv) {
+                // TV keeps a split banner: the artwork fills the left half and
+                // the story moves to a panel beside it. The row follows the
+                // (RTL) reading order, so the panel is declared first and lands
+                // on the right.
+                Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(CCloudColors.HeroVignette)
-                )
-
-                // Content Overlay
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 20.dp, vertical = 20.dp),
-                    verticalArrangement = Arrangement.Bottom
+                        .background(CCloudColors.SurfaceDark)
                 ) {
-                    // Rating & Year Badges
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        // IMDb Badge
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color(0xE6F59E0B))
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Star,
-                                    contentDescription = null,
-                                    tint = Color.Black,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Text(
-                                    text = String.format("%.1f", movie.imdb),
-                                    style = CCloudTypography.BadgeText,
-                                    color = Color.Black
-                                )
-                            }
-                        }
-
-                        // Year Badge
-                        Text(
-                            text = "${movie.year}",
-                            style = CCloudTypography.LabelSmall,
-                            color = CCloudColors.TextSecondary
-                        )
-
-                        // Genres summary
-                        if (movie.genres.isNotEmpty()) {
-                            Text(
-                                text = "•  " + movie.genres.take(2).joinToString(", ") { it.title },
-                                style = CCloudTypography.LabelSmall,
-                                color = CCloudColors.TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    // Title
-                    Text(
-                        text = movie.title,
-                        style = CCloudTypography.HeroTitle,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                    HeroInfoPanel(
+                        movie = movie,
+                        playFocusRequester = playFocusRequester,
+                        onActionsFocusChange = { actionsFocused = it },
+                        titleMaxLines = 2,
+                        synopsisMaxLines = 4,
+                        onPlayClick = onPlayClick,
+                        onDetailsClick = onDetailsClick,
+                        // The panel is a half-height block beside the artwork, so
+                        // its content sits centred instead of sinking to the floor.
+                        centerContent = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .padding(horizontal = 28.dp, vertical = 24.dp)
                     )
 
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    // Description / Synopsis
-                    if (movie.description.isNotBlank()) {
-                        Text(
-                            text = movie.description,
-                            style = CCloudTypography.BodyMedium,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            lineHeight = 18.sp
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    // Action buttons
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        GlassButton(
-                            text = "تماشا",
-                            isPrimary = true,
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Default.PlayArrow,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            },
-                            onClick = { onPlayClick(movie) }
-                        )
-
-                        GlassButton(
-                            text = "اطلاعات بیشتر",
-                            isPrimary = false,
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Default.Info,
-                                    contentDescription = null,
-                                    tint = CCloudColors.TextPrimary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            onClick = { onDetailsClick(movie) }
-                        )
-                    }
+                    HeroArtwork(
+                        movie = movie,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    )
                 }
+            } else {
+                HeroOverlayPage(
+                    movie = movie,
+                    playFocusRequester = playFocusRequester,
+                    onActionsFocusChange = { actionsFocused = it },
+                    onPlayClick = onPlayClick,
+                    onDetailsClick = onDetailsClick
+                )
             }
         }
 
@@ -227,10 +148,299 @@ fun FeaturedHeroCarousel(
                         .clip(CircleShape)
                         .background(
                             if (isSelected) CCloudColors.AccentRed
-                            else Color.White.copy(alpha = 0.3f)
+                            else Color.White.copy(alpha = 0.45f)
                         )
                 )
             }
+        }
+    }
+}
+
+/**
+ * The poster of the featured title, shown as a card beside the story panel.
+ *
+ * The card keeps the artwork's own ratio and is only scaled down until it fits
+ * the space it gets, so the whole poster stays visible instead of being cut by
+ * the carousel. The still sits blurred behind it, so the half never looks
+ * empty on a poster that is narrower than the banner.
+ */
+@Composable
+private fun HeroArtwork(
+    movie: Movie,
+    modifier: Modifier = Modifier
+) {
+    // The poster carries the whole artwork (title, credits), the still is only
+    // a fallback when a title has no poster at all.
+    val poster = movie.image.ifBlank { movie.cover }
+    val painter = rememberAsyncImagePainter(model = poster)
+    val intrinsic = painter.intrinsicSize
+
+    BoxWithConstraints(
+        modifier = modifier,
+        contentAlignment = Alignment.Center
+    ) {
+        // The blur runs edge to edge so no empty frame shows around the half;
+        // only the poster keeps an inset. It is scaled past the edges so the
+        // soft rim of the blur never darkens the frame.
+        AsyncImage(
+            model = poster,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .blur(28.dp)
+                .graphicsLayer {
+                    scaleX = 1.15f
+                    scaleY = 1.15f
+                }
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(CCloudColors.SurfaceDark.copy(alpha = 0.35f))
+        )
+
+        // The blur blends into the story panel so the two halves read as one
+        // banner instead of two stacked blocks.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        0.0f to Color.Transparent,
+                        0.72f to Color.Transparent,
+                        1.0f to CCloudColors.SurfaceDark
+                    )
+                )
+        )
+
+        // Reading a size that Coil has not resolved yet throws, so the aspect
+        // falls back to a landscape still until the artwork arrives.
+        val ratio = if (intrinsic.isSpecified && intrinsic.width > 0f && intrinsic.height > 0f) {
+            intrinsic.width / intrinsic.height
+        } else {
+            16f / 9f
+        }
+        val outerWidth = maxWidth - 24.dp
+        val outerHeight = maxHeight - 24.dp
+        val cardWidth = minOf(outerWidth, outerHeight * ratio)
+        val cardHeight = cardWidth / ratio
+
+        Image(
+            painter = painter,
+            contentDescription = movie.title,
+            contentScale = ContentScale.FillBounds,
+            modifier = Modifier
+                .size(cardWidth, cardHeight)
+                .clip(RoundedCornerShape(14.dp))
+        )
+    }
+}
+
+/**
+ * Phone layout: the artwork stays full bleed and the story is laid over it.
+ */
+@Composable
+private fun HeroOverlayPage(
+    movie: Movie,
+    playFocusRequester: FocusRequester?,
+    onActionsFocusChange: (Boolean) -> Unit,
+    onPlayClick: (Movie) -> Unit,
+    onDetailsClick: (Movie) -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val backdrop = if (movie.cover.isNotBlank()) movie.cover else movie.image
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CCloudColors.SurfaceDark)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = { onDetailsClick(movie) }
+            )
+    ) {
+        // The still is scaled to fit the frame instead of being cropped, so no
+        // part of the artwork is cut off; the blurred, dimmed copy behind it
+        // fills the bands that fitting leaves on the sides.
+        AsyncImage(
+            model = backdrop,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .blur(24.dp)
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(CCloudColors.OnDarkSurface.copy(alpha = 0.55f))
+        )
+
+        AsyncImage(
+            model = backdrop,
+            contentDescription = movie.title,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Vignette Gradients (Both Vertical and Horizontal for cinema look)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(CCloudColors.HeroVignette)
+        )
+
+        HeroInfoPanel(
+            movie = movie,
+            playFocusRequester = playFocusRequester,
+            onActionsFocusChange = onActionsFocusChange,
+            titleMaxLines = 1,
+            synopsisMaxLines = 2,
+            onPlayClick = onPlayClick,
+            onDetailsClick = onDetailsClick,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 20.dp, vertical = 20.dp)
+        )
+    }
+}
+
+@Composable
+private fun HeroInfoPanel(
+    movie: Movie,
+    playFocusRequester: FocusRequester?,
+    onActionsFocusChange: (Boolean) -> Unit,
+    titleMaxLines: Int,
+    synopsisMaxLines: Int,
+    onPlayClick: (Movie) -> Unit,
+    onDetailsClick: (Movie) -> Unit,
+    modifier: Modifier = Modifier,
+    centerContent: Boolean = false
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = if (centerContent) Arrangement.Center else Arrangement.Bottom
+    ) {
+        // Rating & Year Badges
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // IMDb Badge
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(0xE6F59E0B))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Star,
+                        contentDescription = null,
+                        tint = Color.Black,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text(
+                        text = String.format("%.1f", movie.imdb),
+                        style = CCloudTypography.BadgeText,
+                        color = Color.Black
+                    )
+                }
+            }
+
+            // Year Badge
+            Text(
+                text = "${movie.year}",
+                style = CCloudTypography.LabelSmall,
+                color = CCloudColors.OnDarkSecondary
+            )
+
+            // Genres summary
+            if (movie.genres.isNotEmpty()) {
+                Text(
+                    text = "•  " + movie.genres.take(2).joinToString(", ") { it.title },
+                    style = CCloudTypography.LabelSmall,
+                    color = CCloudColors.OnDarkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        // Title
+        Text(
+            text = movie.title,
+            style = CCloudTypography.HeroTitle,
+            // The banner stays dark in both themes, so the title must not
+            // follow the (possibly light) palette.
+            color = CCloudColors.OnDarkPrimary,
+            maxLines = titleMaxLines,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        // Description / Synopsis. The API stores the metadata sheet inside
+        // `description`, so the banner has to pick the story out of it;
+        // otherwise it renders the original-title header.
+        val synopsis = remember(movie.description) {
+            DescriptionUtils.synopsis(movie.description)
+        }
+        if (synopsis.isNotBlank()) {
+            Text(
+                text = synopsis,
+                style = CCloudTypography.BodyMedium,
+                color = CCloudColors.OnDarkSecondary,
+                maxLines = synopsisMaxLines,
+                overflow = TextOverflow.Ellipsis,
+                lineHeight = 18.sp
+            )
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Action buttons
+        Row(
+            modifier = Modifier.onFocusChanged { onActionsFocusChange(it.hasFocus) },
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            GlassButton(
+                text = "تماشا",
+                isPrimary = true,
+                focusRequester = playFocusRequester,
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                onClick = { onPlayClick(movie) }
+            )
+
+            GlassButton(
+                text = "اطلاعات بیشتر",
+                isPrimary = false,
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.Info,
+                        contentDescription = null,
+                        tint = CCloudColors.TextPrimary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                onClick = { onDetailsClick(movie) }
+            )
         }
     }
 }

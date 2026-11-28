@@ -1,5 +1,6 @@
 *.iml
 .gradle
+.kotlin
 /local.properties
 .idea/
 .DS_Store
@@ -13,3 +14,7 @@ key.properties
 *.jks
 !app/ccloud_release.jks
 *.keystore
+
+# Qoder agent output. The conventions under .qoder/rules are tracked on
+# purpose, the generated wiki plan is not.
+.qoder/repowiki/

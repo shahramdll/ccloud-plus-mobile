@@ -11,6 +11,7 @@
     <string name="series_details">جزئیات سریال</string>
     <string name="video_player">پخش‌کننده ویدیو</string>
     <string name="favorites">نشان‌شده‌ها</string>
+    <string name="watched">مشاهده‌شده‌ها</string>
     <string name="downloads">دانلودها</string>
     <string name="country">کشورها</string>
 </resources>

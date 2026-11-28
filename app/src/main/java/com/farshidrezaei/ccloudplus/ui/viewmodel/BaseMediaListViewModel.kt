@@ -42,13 +42,26 @@ abstract class BaseMediaListViewModel<T> : ViewModel() {
     var selectedGenreId by mutableStateOf(0)
         protected set
 
-    var selectedFilterType by mutableStateOf(FilterType.DEFAULT)
+    /**
+     * Ordering the very first request asks for. Ranking instances override it
+     * with a getter (no backing field) so the value is already correct while the
+     * base constructor runs.
+     */
+    protected open val initialFilterType: FilterType get() = FilterType.DEFAULT
+
+    var selectedFilterType by mutableStateOf(initialFilterType)
         protected set
 
     var advancedFilter by mutableStateOf(AdvancedFilter())
         protected set
 
     abstract val featuredItems: List<Movie>
+
+    /**
+     * Bumped by [refresh]. A response that belongs to an older generation is
+     * dropped instead of being mixed into the freshly requested feed.
+     */
+    private var requestGeneration = 0
 
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
         error = ErrorHandler.parseException(throwable)
@@ -69,7 +82,7 @@ abstract class BaseMediaListViewModel<T> : ViewModel() {
         }
     }
 
-    fun selectGenre(genreId: Int) {
+    open fun selectGenre(genreId: Int) {
         if (selectedGenreId != genreId) {
             selectedGenreId = genreId
             refresh()
@@ -98,8 +111,11 @@ abstract class BaseMediaListViewModel<T> : ViewModel() {
     fun loadItems() {
         if (isLoading || isLoadingMore || !canLoadMore) return
 
+        val generation = requestGeneration
+        val page = currentPage
+
         viewModelScope.launch(exceptionHandler) {
-            if (currentPage == 0) {
+            if (page == 0) {
                 isLoading = true
             } else {
                 isLoadingMore = true
@@ -107,29 +123,34 @@ abstract class BaseMediaListViewModel<T> : ViewModel() {
             error = null
 
             try {
-                val newItems = fetchItems(currentPage, selectedGenreId, selectedFilterType)
+                val newItems = fetchItems(page, selectedGenreId, selectedFilterType)
+                if (generation != requestGeneration) return@launch
                 if (newItems.isEmpty()) {
                     canLoadMore = false
                 } else {
-                    if (currentPage == 0) {
-                        allItems = newItems
-                    } else {
-                        val currentList = allItems.toMutableList()
-                        currentList.addAll(newItems)
-                        allItems = currentList
-                    }
+                    allItems = if (page == 0) newItems else allItems + newItems
                     applyFilterInternal()
-                    currentPage++
+                    currentPage = page + 1
                 }
             } catch (e: AppError) {
-                error = e
+                if (generation == requestGeneration) error = e
             } catch (e: Throwable) {
-                error = ErrorHandler.parseException(e)
+                if (generation == requestGeneration) error = ErrorHandler.parseException(e)
             } finally {
-                isLoading = false
-                isLoadingMore = false
+                if (generation == requestGeneration) {
+                    isLoading = false
+                    isLoadingMore = false
+                }
             }
         }
+    }
+
+    /**
+     * Pulls pages until [targetPages] are in memory. Home's ranked shelves need a
+     * wider window than one page to fill three rows without repeating posters.
+     */
+    fun ensurePages(targetPages: Int) {
+        if (currentPage < targetPages) loadItems()
     }
 
     fun loadMore() {
@@ -139,10 +160,16 @@ abstract class BaseMediaListViewModel<T> : ViewModel() {
     }
 
     fun refresh() {
+        // A genre/sort change while a request is still in flight used to return
+        // one page of the old feed under the new label; start a new generation
+        // and let the stale response die in the check inside loadItems.
+        requestGeneration++
         currentPage = 0
         canLoadMore = true
         allItems = emptyList()
         filteredItems = emptyList()
+        isLoading = false
+        isLoadingMore = false
         loadItems()
     }
 

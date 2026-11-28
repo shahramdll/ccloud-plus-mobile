@@ -5,10 +5,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -54,7 +52,7 @@ fun DownloadOptionsDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 
-                Button(
+                TvButton(
                     onClick = {
                         onCopyLink()
                         onDismiss()
@@ -69,7 +67,7 @@ fun DownloadOptionsDialog(
                     Text("Copy Link")
                 }
                 
-                Button(
+                TvButton(
                     onClick = {
                         onDownloadWithBrowser()
                         onDismiss()
@@ -84,7 +82,7 @@ fun DownloadOptionsDialog(
                     Text("Download with Browser")
                 }
                 
-                Button(
+                TvButton(
                     onClick = {
                         onDownloadWithADM()
                         onDismiss()
@@ -107,7 +105,7 @@ fun DownloadOptionsDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 
-                Button(
+                TvButton(
                     onClick = {
                         onOpenInVLC()
                         onDismiss()
@@ -122,7 +120,7 @@ fun DownloadOptionsDialog(
                     Text("Open in VLC Player")
                 }
                 
-                Button(
+                TvButton(
                     onClick = {
                         onOpenInMXPlayer()
                         onDismiss()
@@ -137,7 +135,7 @@ fun DownloadOptionsDialog(
                     Text("Open in MX Player")
                 }
                 
-                Button(
+                TvButton(
                     onClick = {
                         onOpenInKMPlayer()
                         onDismiss()
@@ -152,7 +150,7 @@ fun DownloadOptionsDialog(
                     Text("Open in KM Player")
                 }
                 
-                TextButton(
+                TvTextButton(
                     onClick = onDismiss,
                     modifier = Modifier.fillMaxWidth()
                 ) {

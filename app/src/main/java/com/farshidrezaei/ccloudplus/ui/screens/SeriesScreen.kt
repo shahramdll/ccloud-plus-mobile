@@ -15,10 +15,12 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -28,37 +30,120 @@ import androidx.navigation.NavController
 import com.farshidrezaei.ccloudplus.core.theme.CCloudColors
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTheme
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTypography
+import com.farshidrezaei.ccloudplus.core.theme.TvDimens
 import com.farshidrezaei.ccloudplus.core.utils.DeviceUtils
 import com.farshidrezaei.ccloudplus.core.utils.StorageUtils
+import com.farshidrezaei.ccloudplus.core.utils.inSection
+import com.farshidrezaei.ccloudplus.data.model.FilterType
+import com.farshidrezaei.ccloudplus.data.model.MediaSection
 import com.farshidrezaei.ccloudplus.data.model.Series
 import com.farshidrezaei.ccloudplus.data.model.toMovie
 import com.farshidrezaei.ccloudplus.ui.components.*
 import com.farshidrezaei.ccloudplus.ui.navigation.AppScreens
+import com.farshidrezaei.ccloudplus.ui.viewmodel.CountrySeriesViewModel
 import com.farshidrezaei.ccloudplus.ui.viewmodel.SeriesViewModel
+
+// A slice can still open shorter than a screenful (the ranked feed has to be
+// narrowed for the animation chip, and a country feed holds both media types),
+// so keep pulling pages until the grid fills or the feed ends.
+private const val SECTION_MIN_CARDS = 12
+private const val SECTION_MAX_AUTO_PAGES = 6
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SeriesScreen(
     navController: NavController,
+    initialSection: MediaSection = MediaSection.LATEST,
     viewModel: SeriesViewModel = viewModel()
 ) {
     val context = LocalContext.current
     val isTv = remember { DeviceUtils.isTv(context) }
 
-    val seriesList = viewModel.seriesList
-    val isLoading = viewModel.isLoading
-    val isLoadingMore = viewModel.isLoadingMore
-    val error = viewModel.error
-    val genres = viewModel.genres
-    val selectedGenreId = viewModel.selectedGenreId
-
     var selectedSeriesForAction by remember { mutableStateOf<Series?>(null) }
     var showFilterSheet by remember { mutableStateOf(false) }
 
+    // Same contract as the Movies page: the chip row shows which Home shelf the
+    // page represents, and switching a chip re-requests that shelf's feed.
+    var sectionRoute by rememberSaveable { mutableStateOf(initialSection.route) }
+    val section = MediaSection.fromRoute(sectionRoute)
+
+    // Country chips are served by the country feed; one view model per country
+    // keeps the pages when the user steps back to a country already opened.
+    val countryId = section.countryId
+    val countryFeed: CountrySeriesViewModel? = if (countryId != null) {
+        viewModel<CountrySeriesViewModel>(
+            key = "country-series-$countryId",
+            factory = CountrySeriesViewModel.factory(countryId)
+        )
+    } else {
+        null
+    }
+    val feed = countryFeed ?: viewModel
+
+    val seriesList = feed.seriesList
+    val isLoading = feed.isLoading
+    val isLoadingMore = feed.isLoadingMore
+    val error = feed.error
+    val selectedGenreId = feed.selectedGenreId
+    // The genre list never changes, so the chips reuse the catalogue view
+    // model's copy instead of waiting for a country feed to fetch it again.
+    val genres = viewModel.genres
+
+    LaunchedEffect(Unit) {
+        if (initialSection != MediaSection.LATEST) {
+            viewModel.selectFilterType(FilterType.BY_IMDB)
+        }
+    }
+
+    // The poster feed mixes series and movies, so a country page keeps its own
+    // media type only.
+    val pool = remember(seriesList, countryFeed) {
+        seriesList.distinctBy { it.id }
+            .let { list -> if (countryFeed != null) list.filter { it.type.startsWith("serie") } else list }
+    }
+    val visibleSeries = remember(pool, section, countryFeed, selectedGenreId) {
+        when {
+            // The country feed has no genre parameter, so that chip narrows the
+            // pages the page already holds.
+            countryFeed != null -> if (selectedGenreId == 0) {
+                pool
+            } else {
+                pool.filter { series -> series.genres.any { it.id == selectedGenreId } }
+            }
+            else -> pool.filter { it.inSection(section) }
+        }
+    }
+
+    var autoLoadedPages by remember(section) { mutableIntStateOf(0) }
+    LaunchedEffect(
+        section,
+        visibleSeries.size,
+        isLoading,
+        isLoadingMore,
+        feed.canLoadMore
+    ) {
+        if (section.isNarrowed &&
+            visibleSeries.size < SECTION_MIN_CARDS &&
+            autoLoadedPages < SECTION_MAX_AUTO_PAGES &&
+            !isLoading && !isLoadingMore && feed.canLoadMore
+        ) {
+            autoLoadedPages++
+            feed.loadMore()
+        }
+    }
+
+    val headerTitle = section.screenTitle(series = true)
+
     // 3 columns on mobile, 6 columns on TV (matches Image 3 benchmark)
     val gridColumns = remember(isTv) {
-        if (isTv) GridCells.Fixed(6) else GridCells.Fixed(3)
+        if (isTv) GridCells.Fixed(TvDimens.GridColumns) else GridCells.Fixed(3)
     }
+
+    // Keeps the poster that had focus, so coming back from a detail screen does
+    // not drop the user at the top of the grid.
+    var focusedIndex by rememberSaveable { mutableIntStateOf(0) }
+    val cardFocusRequester = remember { FocusRequester() }
+    RequestInitialTvFocus(cardFocusRequester, enabled = isTv && visibleSeries.isNotEmpty())
 
     Box(
         modifier = Modifier
@@ -74,25 +159,26 @@ fun SeriesScreen(
             error != null && seriesList.isEmpty() -> {
                 ErrorStateView(
                     error = error,
-                    onRetry = { viewModel.retry() }
+                    onRetry = { feed.retry() }
                 )
             }
             else -> {
-                PullToRefreshBox(
+                RefreshableContent(
+                    isTv = isTv,
                     isRefreshing = isLoading && seriesList.isNotEmpty(),
-                    onRefresh = { viewModel.refresh() },
+                    onRefresh = { feed.refresh() },
                     modifier = Modifier.fillMaxSize()
                 ) {
                     LazyVerticalGrid(
                         columns = gridColumns,
                         contentPadding = PaddingValues(
-                            start = 12.dp,
-                            end = 12.dp,
-                            top = 12.dp,
-                            bottom = if (isTv) 24.dp else 96.dp
+                            start = if (isTv) TvDimens.Overscan else 12.dp,
+                            end = if (isTv) TvDimens.Overscan else 12.dp,
+                            top = if (isTv) TvDimens.ContentGutter else 12.dp,
+                            bottom = if (isTv) TvDimens.ListBottomPadding else 96.dp
                         ),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (isTv) TvDimens.GridSpacing else 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (isTv) TvDimens.GridSpacing else 12.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         // 1. Header Title
@@ -105,14 +191,29 @@ fun SeriesScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "سریال‌ها",
+                                    text = headerTitle,
                                     style = CCloudTypography.TitleMedium.copy(fontWeight = FontWeight.Bold),
                                     color = CCloudColors.TextPrimary
                                 )
                             }
                         }
 
-                        // 2. Genre Chips & Filter Row (Full span)
+                        // 2. Section Chips (the shelf filter the page was opened with)
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            SectionFilterChips(
+                                selected = section,
+                                enableDpadFocus = isTv,
+                                onSelect = { next ->
+                                    sectionRoute = next.route
+                                    viewModel.selectFilterType(
+                                        if (next == MediaSection.LATEST) FilterType.DEFAULT else FilterType.BY_IMDB
+                                    )
+                                },
+                                modifier = Modifier.padding(vertical = 4.dp)
+                            )
+                        }
+
+                        // 3. Genre Chips & Filter Row (Full span)
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             Row(
                                 modifier = Modifier
@@ -125,13 +226,14 @@ fun SeriesScreen(
                                     shape = RoundedCornerShape(12.dp),
                                     backgroundColor = CCloudColors.GlassSurfaceElevated,
                                     onClick = { showFilterSheet = true },
+                                    enableDpadFocus = isTv,
                                     modifier = Modifier.size(38.dp)
                                 ) {
                                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = Icons.Default.FilterList,
                                             contentDescription = "فیلتر",
-                                            tint = if (viewModel.advancedFilter.minImdb > 0f) CCloudColors.AccentRed else Color.White,
+                                            tint = if (feed.advancedFilter.minImdb > 0f) CCloudColors.AccentRed else CCloudColors.TextPrimary,
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
@@ -150,7 +252,7 @@ fun SeriesScreen(
                                             shape = RoundedCornerShape(12.dp),
                                             backgroundColor = if (isAllSelected) CCloudColors.AccentRed else CCloudColors.GlassSurface,
                                             borderColor = if (isAllSelected) CCloudColors.AccentRed else CCloudColors.GlassBorder,
-                                            onClick = { viewModel.selectGenre(0) },
+                                            onClick = { feed.selectGenre(0) },
                                             enableDpadFocus = isTv
                                         ) {
                                             Text(
@@ -168,7 +270,7 @@ fun SeriesScreen(
                                             shape = RoundedCornerShape(12.dp),
                                             backgroundColor = if (isSelected) CCloudColors.AccentRed else CCloudColors.GlassSurface,
                                             borderColor = if (isSelected) CCloudColors.AccentRed else CCloudColors.GlassBorder,
-                                            onClick = { viewModel.selectGenre(genre.id) },
+                                            onClick = { feed.selectGenre(genre.id) },
                                             enableDpadFocus = isTv
                                         ) {
                                             Text(
@@ -183,11 +285,11 @@ fun SeriesScreen(
                             }
                         }
 
-                        // 3. Grid of Series Posters (3-column on mobile)
-                        itemsIndexed(seriesList) { index, series ->
-                            if (index >= seriesList.size - 4 && !isLoadingMore && viewModel.canLoadMore) {
+                        // 4. Grid of Series Posters (3-column on mobile)
+                        itemsIndexed(visibleSeries) { index, series ->
+                            if (index >= visibleSeries.size - 4 && !isLoadingMore && feed.canLoadMore) {
                                 LaunchedEffect(Unit) {
-                                    viewModel.loadMore()
+                                    feed.loadMore()
                                 }
                             }
 
@@ -199,11 +301,41 @@ fun SeriesScreen(
                                 },
                                 onLongClick = {
                                     selectedSeriesForAction = series
+                                },
+                                focusRequester = if (index == focusedIndex) cardFocusRequester else null,
+                                modifier = if (isTv) {
+                                    Modifier.onFocusChanged {
+                                        if (it.isFocused) focusedIndex = index
+                                    }
+                                } else {
+                                    Modifier
                                 }
                             )
                         }
 
-                        // 4. Loading More Spinner
+                        // 5. Empty result for the current filter
+                        if (visibleSeries.isEmpty() && !isLoading && !isLoadingMore) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 28.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (section.isNarrowed) {
+                                            "برای این بخش سریالی پیدا نشد"
+                                        } else {
+                                            "موردی برای نمایش نیست"
+                                        },
+                                        style = CCloudTypography.BodyMedium,
+                                        color = CCloudColors.TextSecondary
+                                    )
+                                }
+                            }
+                        }
+
+                        // 6. Loading More Spinner
                         if (isLoadingMore) {
                             item(span = { GridItemSpan(maxLineSpan) }) {
                                 Box(
@@ -236,9 +368,9 @@ fun SeriesScreen(
         // Advanced Filter Bottom Sheet
         if (showFilterSheet) {
             AdvancedFilterSheet(
-                initialFilter = viewModel.advancedFilter,
+                initialFilter = feed.advancedFilter,
                 onApply = { newFilter ->
-                    viewModel.applyAdvancedFilter(newFilter)
+                    feed.applyAdvancedFilter(newFilter)
                     showFilterSheet = false
                 },
                 onDismiss = { showFilterSheet = false }

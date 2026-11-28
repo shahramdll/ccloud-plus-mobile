@@ -13,13 +13,16 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -40,41 +43,56 @@ fun GlassBox(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    
+
+    // A clickable box is a focus target even when `enableDpadFocus` is left at
+    // its default, so its cursor has to be visible as well.
+    val showFocus = isFocused && (enableDpadFocus || onClick != null)
+
     val scale by animateFloatAsState(
-        targetValue = if (enableDpadFocus && isFocused) 1.05f else 1.0f,
+        targetValue = if (showFocus) 1.05f else 1.0f,
         animationSpec = tween(durationMillis = 200),
         label = "glass_scale"
     )
 
-    val currentBorderColor = if (enableDpadFocus && isFocused) {
+    val currentBorderColor = if (showFocus) {
         CCloudColors.GlassBorderFocus
     } else {
         borderColor
     }
 
-    val currentBorderWidth = if (enableDpadFocus && isFocused) 2.dp else borderWidth
+    val currentBorderWidth = if (showFocus) 2.dp else borderWidth
 
     Box(
         modifier = modifier
-            .scale(scale)
+            .tvFocusScale(scale)
             .then(
-                if (enableDpadFocus && isFocused) {
+                if (showFocus) {
                     Modifier.shadow(16.dp, shape, spotColor = CCloudColors.AccentRedGlow)
                 } else Modifier
             )
             .clip(shape)
             .background(backgroundColor)
+            // A remote user has to spot the cursor from across the room, so the
+            // focused element fills with the accent as well as wearing its ring.
+            // A red surface would swallow a red wash, so it takes a white one.
+            .background(
+                color = when {
+                    !showFocus -> Color.Transparent
+                    backgroundColor == CCloudColors.AccentRed -> Color.White.copy(alpha = 0.18f)
+                    else -> CCloudColors.AccentRed.copy(alpha = 0.16f)
+                },
+                shape = shape
+            )
             .border(currentBorderWidth, currentBorderColor, shape)
+            // `clickable` already publishes a focus target; chaining `focusable`
+            // after it adds a second node and eats the first D-pad press.
             .then(
                 if (onClick != null) {
-                    Modifier
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = null,
-                            onClick = onClick
-                        )
-                        .focusable(enabled = enableDpadFocus, interactionSource = interactionSource)
+                    Modifier.clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        onClick = onClick
+                    )
                 } else if (enableDpadFocus) {
                     Modifier.focusable(interactionSource = interactionSource)
                 } else Modifier
@@ -89,6 +107,7 @@ fun GlassButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     isPrimary: Boolean = false,
+    focusRequester: FocusRequester? = null,
     leadingIcon: (@Composable () -> Unit)? = null
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -110,26 +129,44 @@ fun GlassButton(
         )
     }
 
-    val border = if (isFocused) {
-        CCloudColors.GlassBorderFocus
-    } else if (isPrimary) {
-        CCloudColors.AccentRed
-    } else {
-        CCloudColors.GlassBorder
+    val border = when {
+        // The primary button is already red, so its ring has to come off the
+        // accent instead of blending into it.
+        isFocused && isPrimary -> CCloudColors.OnDarkPrimary
+        isFocused -> CCloudColors.GlassBorderFocus
+        isPrimary -> CCloudColors.AccentRed
+        else -> CCloudColors.GlassBorder
     }
+
+    val focusFill = when {
+        !isFocused -> Color.Transparent
+        isPrimary -> Color.White.copy(alpha = 0.14f)
+        else -> CCloudColors.AccentRed.copy(alpha = 0.16f)
+    }
+
+    // Primary sits on the accent gradient (always dark enough for white), the
+    // secondary keeps the palette text color so it stays readable in light mode.
+    val contentColor = if (isPrimary) Color.White else CCloudColors.TextPrimary
 
     Box(
         modifier = modifier
-            .scale(scale)
+            .tvFocusScale(scale)
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .then(
+                if (isFocused) {
+                    Modifier.shadow(16.dp, RoundedCornerShape(12.dp), spotColor = CCloudColors.AccentRedGlow)
+                } else Modifier
+            )
             .clip(RoundedCornerShape(12.dp))
             .background(bgBrush)
+            .background(focusFill, RoundedCornerShape(12.dp))
             .border(if (isFocused) 2.dp else 1.dp, border, RoundedCornerShape(12.dp))
+            // One focus target only: `clickable` already handles D-pad focus.
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick
             )
-            .focusable(interactionSource = interactionSource)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = androidx.compose.ui.Alignment.Center
     ) {
@@ -137,15 +174,17 @@ fun GlassButton(
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center
         ) {
-            leadingIcon?.invoke()
-            if (leadingIcon != null) {
-                androidx.compose.foundation.layout.Spacer(modifier = Modifier.padding(horizontal = 4.dp))
+            CompositionLocalProvider(LocalContentColor provides contentColor) {
+                leadingIcon?.invoke()
+                if (leadingIcon != null) {
+                    androidx.compose.foundation.layout.Spacer(modifier = Modifier.padding(horizontal = 4.dp))
+                }
+                androidx.compose.material3.Text(
+                    text = text,
+                    style = com.farshidrezaei.ccloudplus.core.theme.CCloudTypography.ButtonText,
+                    color = contentColor
+                )
             }
-            androidx.compose.material3.Text(
-                text = text,
-                style = com.farshidrezaei.ccloudplus.core.theme.CCloudTypography.ButtonText,
-                color = CCloudColors.TextPrimary
-            )
         }
     }
 }

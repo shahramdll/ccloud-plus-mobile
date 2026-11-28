@@ -6,12 +6,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -22,10 +21,13 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -38,11 +40,17 @@ import coil.compose.AsyncImage
 import com.farshidrezaei.ccloudplus.core.theme.CCloudColors
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTheme
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTypography
+import com.farshidrezaei.ccloudplus.core.theme.TvDimens
 import com.farshidrezaei.ccloudplus.core.utils.DeviceUtils
 import com.farshidrezaei.ccloudplus.core.utils.StorageUtils
 import com.farshidrezaei.ccloudplus.data.model.FavoriteItem
 import com.farshidrezaei.ccloudplus.data.model.toMovie
 import com.farshidrezaei.ccloudplus.data.model.toSeries
+import com.farshidrezaei.ccloudplus.ui.components.RequestInitialTvFocus
+import com.farshidrezaei.ccloudplus.ui.components.TvButton
+import com.farshidrezaei.ccloudplus.ui.components.TvIconButton
+import com.farshidrezaei.ccloudplus.ui.components.TvTextButton
+import com.farshidrezaei.ccloudplus.ui.components.tvFocusScale
 import com.farshidrezaei.ccloudplus.ui.navigation.AppScreens
 
 private enum class FavoriteTab(val title: String) {
@@ -74,6 +82,11 @@ fun FavoritesScreen(navController: NavController) {
     val moviesCount = remember(favorites) { favorites.count { it.type == "movie" } }
     val seriesCount = remember(favorites) { favorites.count { it.type == "series" } }
 
+    // Focus memory for the list, so returning from a detail page keeps the row.
+    var focusedIndex by rememberSaveable { mutableIntStateOf(0) }
+    val firstItemRequester = remember { FocusRequester() }
+    RequestInitialTvFocus(firstItemRequester, enabled = isTv && filteredFavorites.isNotEmpty())
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -83,8 +96,10 @@ fun FavoritesScreen(navController: NavController) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(
+                    start = if (isTv) TvDimens.Overscan else 0.dp,
+                    end = if (isTv) TvDimens.Overscan else 0.dp,
                     top = 12.dp,
-                    bottom = if (isTv) 24.dp else 96.dp
+                    bottom = if (isTv) TvDimens.ListBottomPadding else 96.dp
                 )
         ) {
             // 1. Header (نشان‌شده‌ها)
@@ -105,17 +120,17 @@ fun FavoritesScreen(navController: NavController) {
                 if (favorites.isNotEmpty()) {
                     var showClearConfirm by remember { mutableStateOf(false) }
 
-                    IconButton(
+                    TvIconButton(
                         onClick = { showClearConfirm = true },
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
                             .background(CCloudColors.GlassSurface)
-                    ) {
+                    ) { focused ->
                         Icon(
                             imageVector = Icons.Default.Delete,
                             contentDescription = "پاک کردن همه",
-                            tint = CCloudColors.TextSecondary,
+                            tint = if (focused) CCloudColors.AccentRed else CCloudColors.TextSecondary,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -123,23 +138,23 @@ fun FavoritesScreen(navController: NavController) {
                     if (showClearConfirm) {
                         AlertDialog(
                             onDismissRequest = { showClearConfirm = false },
-                            containerColor = CCloudColors.SurfaceDark,
+                            containerColor = CCloudColors.OnDarkSurface,
                             title = {
                                 Text(
                                     text = "حذف همه نشان‌شده‌ها",
                                     style = CCloudTypography.TitleSmall,
-                                    color = CCloudColors.TextPrimary
+                                    color = CCloudColors.OnDarkPrimary
                                 )
                             },
                             text = {
                                 Text(
                                     text = "آیا مطمئن هستید که می‌خواهید تمام فیلم‌ها و سریال‌های نشان‌شده را پاک کنید؟",
                                     style = CCloudTypography.BodyMedium,
-                                    color = CCloudColors.TextSecondary
+                                    color = CCloudColors.OnDarkSecondary
                                 )
                             },
                             confirmButton = {
-                                Button(
+                                TvButton(
                                     onClick = {
                                         StorageUtils.clearAllFavorites(context)
                                         favorites = emptyList()
@@ -151,8 +166,8 @@ fun FavoritesScreen(navController: NavController) {
                                 }
                             },
                             dismissButton = {
-                                TextButton(onClick = { showClearConfirm = false }) {
-                                    Text("انصراف", color = CCloudColors.TextSecondary)
+                                TvTextButton(onClick = { showClearConfirm = false }) {
+                                    Text("انصراف", color = CCloudColors.OnDarkSecondary)
                                 }
                             }
                         )
@@ -178,19 +193,32 @@ fun FavoritesScreen(navController: NavController) {
                     }
 
                     val tabTitle = "${tab.title} ($count)"
+                    val tabInteraction = remember { MutableInteractionSource() }
+                    val tabFocused by tabInteraction.collectIsFocusedAsState()
 
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(20.dp))
                             .background(
-                                if (isSelected) CCloudColors.AccentRed else CCloudColors.GlassSurface
+                                when {
+                                    tabFocused -> CCloudColors.GlassSurfaceHover
+                                    isSelected -> CCloudColors.AccentRed
+                                    else -> CCloudColors.GlassSurface
+                                }
                             )
                             .border(
-                                width = 1.dp,
-                                color = if (isSelected) CCloudColors.AccentRed else CCloudColors.GlassBorder,
+                                width = if (tabFocused) TvDimens.FocusBorderWidth else 1.dp,
+                                color = when {
+                                    tabFocused -> CCloudColors.GlassBorderFocus
+                                    isSelected -> CCloudColors.AccentRed
+                                    else -> CCloudColors.GlassBorder
+                                },
                                 shape = RoundedCornerShape(20.dp)
                             )
-                            .clickable { selectedTab = tab }
+                            .clickable(
+                                interactionSource = tabInteraction,
+                                indication = null
+                            ) { selectedTab = tab }
                             .padding(horizontal = 16.dp, vertical = 7.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -228,7 +256,7 @@ fun FavoritesScreen(navController: NavController) {
                             style = CCloudTypography.BodyMedium,
                             color = CCloudColors.TextSecondary
                         )
-                        Button(
+                        TvButton(
                             onClick = {
                                 navController.navigate(AppScreens.Movies.route)
                             },
@@ -242,13 +270,17 @@ fun FavoritesScreen(navController: NavController) {
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                    contentPadding = PaddingValues(
+                        start = if (isTv) TvDimens.ContentGutter else 16.dp,
+                        end = if (isTv) TvDimens.ContentGutter else 16.dp,
+                        bottom = 4.dp
+                    ),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(
+                    itemsIndexed(
                         items = filteredFavorites,
-                        key = { "${it.type}_${it.id}" }
-                    ) { item ->
+                        key = { _, item -> "${item.type}_${item.id}" }
+                    ) { index, item ->
                         FavoriteListItem(
                             item = item,
                             onClick = {
@@ -263,6 +295,14 @@ fun FavoritesScreen(navController: NavController) {
                             onRemove = {
                                 StorageUtils.removeFavorite(context, item.id, item.type)
                                 favorites = StorageUtils.loadAllFavorites(context)
+                            },
+                            focusRequester = if (index == focusedIndex) firstItemRequester else null,
+                            modifier = if (isTv) {
+                                Modifier.onFocusChanged {
+                                    if (it.isFocused) focusedIndex = index
+                                }
+                            } else {
+                                Modifier
                             }
                         )
                     }
@@ -277,7 +317,8 @@ private fun FavoriteListItem(
     item: FavoriteItem,
     onClick: () -> Unit,
     onRemove: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    focusRequester: FocusRequester? = null
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
@@ -290,11 +331,12 @@ private fun FavoriteListItem(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .scale(scale)
+            .tvFocusScale(scale)
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .clip(RoundedCornerShape(14.dp))
             .background(CCloudColors.GlassSurface)
             .border(
-                width = if (isFocused) 2.dp else 1.dp,
+                width = if (isFocused) TvDimens.FocusBorderWidth else 1.dp,
                 color = if (isFocused) CCloudColors.GlassBorderFocus else CCloudColors.GlassBorder,
                 shape = RoundedCornerShape(14.dp)
             )
@@ -303,12 +345,11 @@ private fun FavoriteListItem(
                 indication = null,
                 onClick = onClick
             )
-            .focusable(interactionSource = interactionSource)
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Red Heart Remove Button on right (in RTL) / action side
-        IconButton(
+        TvIconButton(
             onClick = onRemove,
             modifier = Modifier
                 .size(36.dp)

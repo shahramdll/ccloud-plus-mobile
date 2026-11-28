@@ -8,7 +8,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
@@ -18,50 +17,72 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import coil.compose.AsyncImage
 import com.farshidrezaei.ccloudplus.core.theme.CCloudColors
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTheme
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTypography
+import com.farshidrezaei.ccloudplus.core.theme.TvDimens
 import com.farshidrezaei.ccloudplus.core.utils.DeviceUtils
 import com.farshidrezaei.ccloudplus.core.utils.StorageUtils
+import com.farshidrezaei.ccloudplus.core.utils.TextUtils
+import com.farshidrezaei.ccloudplus.core.utils.isHollywood
+import com.farshidrezaei.ccloudplus.core.utils.isPlayable
+import com.farshidrezaei.ccloudplus.core.utils.primaryOrigin
 import com.farshidrezaei.ccloudplus.data.model.ContinueWatchingItem
+import com.farshidrezaei.ccloudplus.data.model.MediaSection
 import com.farshidrezaei.ccloudplus.data.model.Movie
 import com.farshidrezaei.ccloudplus.data.model.Series
 import com.farshidrezaei.ccloudplus.player.VideoPlayerActivity
 import com.farshidrezaei.ccloudplus.ui.components.ErrorStateView
 import com.farshidrezaei.ccloudplus.ui.components.FeaturedHeroCarousel
-import com.farshidrezaei.ccloudplus.ui.components.MediaActionSheet
+import com.farshidrezaei.ccloudplus.ui.components.GlassBox
+import com.farshidrezaei.ccloudplus.ui.components.RefreshableContent
+import com.farshidrezaei.ccloudplus.ui.components.RequestInitialTvFocus
+import com.farshidrezaei.ccloudplus.ui.components.tvFocusFrame
+import com.farshidrezaei.ccloudplus.ui.components.tvFocusScale
 import com.farshidrezaei.ccloudplus.ui.navigation.AppScreens
 import com.farshidrezaei.ccloudplus.ui.viewmodel.MoviesViewModel
 import com.farshidrezaei.ccloudplus.ui.viewmodel.SeriesViewModel
+import com.farshidrezaei.ccloudplus.ui.viewmodel.TopMoviesViewModel
+import com.farshidrezaei.ccloudplus.ui.viewmodel.TopSeriesViewModel
+
+// Ranked shelves read two pages of the rating feed: three rows of ten cannot be
+// filled from a single page without repeating posters.
+private const val HOME_RANKED_PAGES = 2
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     navController: NavController,
     moviesViewModel: MoviesViewModel = viewModel(),
-    seriesViewModel: SeriesViewModel = viewModel()
+    seriesViewModel: SeriesViewModel = viewModel(),
+    topMoviesViewModel: TopMoviesViewModel = viewModel(),
+    topSeriesViewModel: TopSeriesViewModel = viewModel()
 ) {
     val context = LocalContext.current
     val isTv = remember { DeviceUtils.isTv(context) }
@@ -72,6 +93,69 @@ fun HomeScreen(
     val isLoading = moviesViewModel.isLoading && seriesViewModel.isLoading
     val error = moviesViewModel.error ?: seriesViewModel.error
 
+    // `/created/` is the API's newest-first order, so the head of a list holds
+    // the latest additions. The ranked rows read the `/imdb/` feed instead, so
+    // "برترین" really means best rated and not just "next page of the newest".
+    // The rating feed carries announcements (client updates) that the API scores
+    // 10.0 even though they have no source; they must never reach a shelf.
+    // Brand new titles sit in the ranked feed too, hence the id-free rows below.
+    LaunchedEffect(topMoviesViewModel.currentPage, topMoviesViewModel.canLoadMore) {
+        topMoviesViewModel.ensurePages(HOME_RANKED_PAGES)
+    }
+    LaunchedEffect(topSeriesViewModel.currentPage, topSeriesViewModel.canLoadMore) {
+        topSeriesViewModel.ensurePages(HOME_RANKED_PAGES)
+    }
+
+    val rankedMovies = topMoviesViewModel.movies
+    val rankedSeries = topSeriesViewModel.seriesList
+
+    // Newest: head of the created feed, playable titles only.
+    val latestMovies = remember(movies) {
+        movies.distinctBy { it.id }.filter { it.isPlayable() }.take(10)
+    }
+    val latestSeries = remember(series) {
+        series.distinctBy { it.id }.take(10)
+    }
+
+    // Hollywood owns the titles it shows, and the two following tiers continue
+    // down the same ranking, so no poster sits in two rows at once.
+    val hollywoodMovies = remember(rankedMovies) {
+        rankedMovies.distinctBy { it.id }
+            .filter { it.isPlayable() && it.isHollywood() }
+            .sortedByDescending { it.imdb }
+            .take(10)
+    }
+    val hollywoodSeries = remember(rankedSeries) {
+        rankedSeries.distinctBy { it.id }
+            .filter { it.isHollywood() }
+            .sortedByDescending { it.imdb }
+            .take(10)
+    }
+    val topMovies = remember(rankedMovies, hollywoodMovies) {
+        val taken = hollywoodMovies.map { it.id }.toSet()
+        rankedMovies.distinctBy { it.id }
+            .filter { it.isPlayable() && it.id !in taken }
+            .sortedByDescending { it.imdb }
+            .take(10)
+    }
+    val topSeries = remember(rankedSeries, hollywoodSeries) {
+        val taken = hollywoodSeries.map { it.id }.toSet()
+        rankedSeries.distinctBy { it.id }
+            .filter { it.id !in taken }
+            .sortedByDescending { it.imdb }
+            .take(10)
+    }
+
+    // "پیشنهادهای اختصاصی" is the next tier of the same ranking: high-rated
+    // titles the rows above did not already show.
+    val recommendedMovies = remember(rankedMovies, hollywoodMovies, topMovies) {
+        val taken = (hollywoodMovies + topMovies).map { it.id }.toSet()
+        rankedMovies.distinctBy { it.id }
+            .filter { it.isPlayable() && it.id !in taken }
+            .sortedByDescending { it.imdb }
+            .take(10)
+    }
+
     var continueWatchingList by remember {
         mutableStateOf(StorageUtils.getContinueWatchingList(context))
     }
@@ -80,10 +164,23 @@ fun HomeScreen(
         continueWatchingList = StorageUtils.getContinueWatchingList(context)
     }
 
-    // Long press action sheet state
-    var selectedMediaForAction by remember {
-        mutableStateOf<Pair<Any, String>?>(null) // Pair(Movie/Series, "movie"/"series")
+    // The player is its own activity, so the row keeps the positions it had
+    // when the film started; reload them as soon as Home is back in front.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                continueWatchingList = StorageUtils.getContinueWatchingList(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+
+    // The remote needs a starting point, otherwise the first D-pad press is lost.
+    // The hero only exists once the first payload lands, so the request waits for it.
+    val heroFocusRequester = remember { FocusRequester() }
+    RequestInitialTvFocus(heroFocusRequester, enabled = isTv && featuredMovies.isNotEmpty())
 
     Box(
         modifier = Modifier
@@ -102,15 +199,22 @@ fun HomeScreen(
                     onRetry = {
                         moviesViewModel.retry()
                         seriesViewModel.retry()
+                        topMoviesViewModel.retry()
+                        topSeriesViewModel.retry()
                     }
                 )
             }
             else -> {
-                PullToRefreshBox(
+                RefreshableContent(
+                    isTv = isTv,
                     isRefreshing = (moviesViewModel.isLoading || seriesViewModel.isLoading) && (movies.isNotEmpty() || series.isNotEmpty()),
                     onRefresh = {
                         moviesViewModel.refresh()
                         seriesViewModel.refresh()
+                        // The ranked shelves are their own feeds; a pull has to
+                        // reload them too or they would keep the old ranking.
+                        topMoviesViewModel.refresh()
+                        topSeriesViewModel.refresh()
                         continueWatchingList = StorageUtils.getContinueWatchingList(context)
                     },
                     modifier = Modifier.fillMaxSize()
@@ -118,8 +222,10 @@ fun HomeScreen(
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
-                            top = 8.dp,
-                            bottom = if (isTv) 24.dp else 96.dp
+                            start = if (isTv) TvDimens.ContentGutter else 0.dp,
+                            end = if (isTv) TvDimens.ContentGutter else 0.dp,
+                            top = if (isTv) TvDimens.ContentGutter else 8.dp,
+                            bottom = if (isTv) TvDimens.ListBottomPadding else 96.dp
                         ),
                         verticalArrangement = Arrangement.spacedBy(22.dp)
                     ) {
@@ -141,6 +247,7 @@ fun HomeScreen(
                                 Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                                     FeaturedHeroCarousel(
                                         featuredItems = featuredMovies,
+                                        initialFocusRequester = heroFocusRequester,
                                         onPlayClick = { movie ->
                                             val source = movie.sources.firstOrNull()?.url ?: ""
                                             val intent = Intent(context, VideoPlayerActivity::class.java).apply {
@@ -166,6 +273,9 @@ fun HomeScreen(
                             item {
                                 ContinueWatchingSection(
                                     items = continueWatchingList,
+                                    onSeeAll = {
+                                        navController.navigate(AppScreens.Watched.route)
+                                    },
                                     onItemClick = { item ->
                                         val intent = Intent(context, VideoPlayerActivity::class.java).apply {
                                             putExtra("video_url", item.videoUrl)
@@ -186,51 +296,140 @@ fun HomeScreen(
                         }
 
                         // 4. Exclusive Recommendations (پیشنهادهای اختصاصی)
-                        if (movies.isNotEmpty()) {
+                        if (recommendedMovies.isNotEmpty()) {
                             item {
                                 MediaHorizontalRow(
                                     title = "پیشنهادهای اختصاصی",
-                                    items = movies.take(10),
+                                    items = recommendedMovies,
+                                    isTv = isTv,
                                     onItemClick = { movie ->
                                         StorageUtils.saveMovieToFile(context, movie)
                                         navController.navigate(AppScreens.SingleMovie.createRoute(movie.id))
                                     },
                                     onMoreClick = {
-                                        navController.navigate(AppScreens.Movies.route)
+                                        navController.navigate(
+                                            AppScreens.MoviesSection.createRoute(MediaSection.TOP)
+                                        )
                                     }
                                 )
                             }
                         }
 
-                        // 5. Latest TV Series (جدیدترین سریال‌ها)
-                        if (series.isNotEmpty()) {
+                        // 5. Latest Movies (جدیدترین فیلم‌ها)
+                        if (latestMovies.isNotEmpty()) {
+                            item {
+                                MediaHorizontalRow(
+                                    title = "جدیدترین فیلم‌ها",
+                                    items = latestMovies,
+                                    isTv = isTv,
+                                    onItemClick = { movie ->
+                                        StorageUtils.saveMovieToFile(context, movie)
+                                        navController.navigate(AppScreens.SingleMovie.createRoute(movie.id))
+                                    },
+                                    onMoreClick = {
+                                        navController.navigate(
+                                            AppScreens.MoviesSection.createRoute(MediaSection.LATEST)
+                                        )
+                                    }
+                                )
+                            }
+                        }
+
+                        // 6. Latest TV Series (جدیدترین سریال‌ها)
+                        if (latestSeries.isNotEmpty()) {
                             item {
                                 SeriesHorizontalRow(
                                     title = "جدیدترین سریال‌ها",
-                                    items = series.take(10),
+                                    items = latestSeries,
+                                    isTv = isTv,
                                     onItemClick = { s ->
                                         StorageUtils.saveSeriesToFile(context, s)
                                         navController.navigate(AppScreens.SingleSeries.createRoute(s.id))
                                     },
                                     onMoreClick = {
-                                        navController.navigate(AppScreens.Series.route)
+                                        navController.navigate(
+                                            AppScreens.SeriesSection.createRoute(MediaSection.LATEST)
+                                        )
                                     }
                                 )
                             }
                         }
 
-                        // 6. Top Movies of Year (برترین فیلم‌ها)
-                        if (movies.size > 10) {
+                        // 7. Top Hollywood Movies (برترین فیلم‌های هالیوود)
+                        if (hollywoodMovies.isNotEmpty()) {
                             item {
                                 MediaHorizontalRow(
-                                    title = "برترین فیلم‌ها",
-                                    items = movies.drop(10).take(10),
+                                    title = "برترین فیلم‌های هالیوود",
+                                    items = hollywoodMovies,
+                                    isTv = isTv,
                                     onItemClick = { movie ->
                                         StorageUtils.saveMovieToFile(context, movie)
                                         navController.navigate(AppScreens.SingleMovie.createRoute(movie.id))
                                     },
                                     onMoreClick = {
-                                        navController.navigate(AppScreens.Movies.route)
+                                        navController.navigate(
+                                            AppScreens.MoviesSection.createRoute(MediaSection.HOLLYWOOD)
+                                        )
+                                    }
+                                )
+                            }
+                        }
+
+                        // 8. Top Hollywood Series (برترین سریال‌های هالیوود)
+                        if (hollywoodSeries.isNotEmpty()) {
+                            item {
+                                SeriesHorizontalRow(
+                                    title = "برترین سریال‌های هالیوود",
+                                    items = hollywoodSeries,
+                                    isTv = isTv,
+                                    onItemClick = { s ->
+                                        StorageUtils.saveSeriesToFile(context, s)
+                                        navController.navigate(AppScreens.SingleSeries.createRoute(s.id))
+                                    },
+                                    onMoreClick = {
+                                        navController.navigate(
+                                            AppScreens.SeriesSection.createRoute(MediaSection.HOLLYWOOD)
+                                        )
+                                    }
+                                )
+                            }
+                        }
+
+                        // 9. Top Movies (برترین فیلم‌ها)
+                        if (topMovies.isNotEmpty()) {
+                            item {
+                                MediaHorizontalRow(
+                                    title = "برترین فیلم‌ها",
+                                    items = topMovies,
+                                    isTv = isTv,
+                                    onItemClick = { movie ->
+                                        StorageUtils.saveMovieToFile(context, movie)
+                                        navController.navigate(AppScreens.SingleMovie.createRoute(movie.id))
+                                    },
+                                    onMoreClick = {
+                                        navController.navigate(
+                                            AppScreens.MoviesSection.createRoute(MediaSection.TOP)
+                                        )
+                                    }
+                                )
+                            }
+                        }
+
+                        // 10. Top TV Series (برترین سریال‌ها)
+                        if (topSeries.isNotEmpty()) {
+                            item {
+                                SeriesHorizontalRow(
+                                    title = "برترین سریال‌ها",
+                                    items = topSeries,
+                                    isTv = isTv,
+                                    onItemClick = { s ->
+                                        StorageUtils.saveSeriesToFile(context, s)
+                                        navController.navigate(AppScreens.SingleSeries.createRoute(s.id))
+                                    },
+                                    onMoreClick = {
+                                        navController.navigate(
+                                            AppScreens.SeriesSection.createRoute(MediaSection.TOP)
+                                        )
                                     }
                                 )
                             }
@@ -238,15 +437,6 @@ fun HomeScreen(
                     }
                 }
             }
-        }
-
-        // Quick Action Bottom Sheet
-        selectedMediaForAction?.let { (media, type) ->
-            MediaActionSheet(
-                item = media,
-                mediaType = type,
-                onDismiss = { selectedMediaForAction = null }
-            )
         }
     }
 }
@@ -264,19 +454,26 @@ private fun HomeTopBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
+        val settingsInteraction = remember { MutableInteractionSource() }
+        val settingsFocused by settingsInteraction.collectIsFocusedAsState()
+        val searchInteraction = remember { MutableInteractionSource() }
+        val searchFocused by searchInteraction.collectIsFocusedAsState()
+
         // Settings Button (Replaces profile/bell as requested)
         IconButton(
             onClick = onSettingsClick,
+            interactionSource = settingsInteraction,
             modifier = Modifier
                 .size(42.dp)
                 .clip(CircleShape)
                 .background(CCloudColors.GlassSurface)
                 .border(1.dp, CCloudColors.GlassBorder, CircleShape)
+                .tvFocusFrame(settingsFocused, CircleShape)
         ) {
             Icon(
                 imageVector = Icons.Default.Settings,
                 contentDescription = "تنظیمات",
-                tint = CCloudColors.TextPrimary,
+                tint = if (settingsFocused) CCloudColors.AccentRed else CCloudColors.TextPrimary,
                 modifier = Modifier.size(22.dp)
             )
         }
@@ -313,27 +510,32 @@ private fun HomeTopBar(
         // Search Button
         IconButton(
             onClick = onSearchClick,
+            interactionSource = searchInteraction,
             modifier = Modifier
                 .size(42.dp)
                 .clip(CircleShape)
                 .background(CCloudColors.GlassSurface)
                 .border(1.dp, CCloudColors.GlassBorder, CircleShape)
+                .tvFocusFrame(searchFocused, CircleShape)
         ) {
             Icon(
                 imageVector = Icons.Default.Search,
                 contentDescription = "جستجو",
-                tint = CCloudColors.TextPrimary,
+                tint = if (searchFocused) CCloudColors.AccentRed else CCloudColors.TextPrimary,
                 modifier = Modifier.size(22.dp)
             )
         }
     }
 }
 
+private const val CONTINUE_WATCHING_HOME_LIMIT = 5
+
 @Composable
 private fun ContinueWatchingSection(
     items: List<ContinueWatchingItem>,
     onItemClick: (ContinueWatchingItem) -> Unit,
     onRemove: (ContinueWatchingItem) -> Unit,
+    onSeeAll: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
@@ -357,11 +559,109 @@ private fun ContinueWatchingSection(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            items(items) { item ->
+            // Home is a teaser for the history: five titles are enough to pick
+            // up the evening, and the rest waits behind the arrow.
+            items(items.take(CONTINUE_WATCHING_HOME_LIMIT)) { item ->
                 ContinueWatchingCard(
                     item = item,
                     onClick = { onItemClick(item) }
                 )
+            }
+
+            item {
+                ContinueWatchingSeeAllCard(onClick = onSeeAll)
+            }
+        }
+    }
+}
+
+/**
+ * The last tile of the row: the arrow that opens the full watch history. It
+ * shares the card frame of its neighbours so the row keeps one height.
+ */
+@Composable
+private fun ContinueWatchingSeeAllCard(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
+
+    val scale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (isFocused) 1.05f else 1.0f,
+        label = "see_all_scale"
+    )
+
+    val titleStyle = CCloudTypography.BodySmall.copy(fontWeight = FontWeight.Medium)
+    val titlePlateHeight = with(LocalDensity.current) {
+        (titleStyle.lineHeight * 2).toDp()
+    } + 8.dp
+
+    Column(
+        modifier = modifier
+            .width(180.dp)
+            .tvFocusScale(scale)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(CCloudColors.GlassSurface)
+                .border(
+                    width = if (isFocused) 2.dp else 1.dp,
+                    color = if (isFocused) CCloudColors.GlassBorderFocus else CCloudColors.GlassBorder,
+                    shape = RoundedCornerShape(14.dp)
+                )
+                .padding(TvDimens.CardInnerPadding)
+        ) {
+            Column {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(105.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(CCloudColors.SurfaceElevated),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(if (isFocused) CCloudColors.AccentRed else CCloudColors.GlassSurfaceHover),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        // Auto-mirrored, so in the right-to-left row it points
+                        // to the rest of the history at the far end.
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = "همه تماشا شده‌ها",
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                        .height(titlePlateHeight)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(CCloudColors.SurfaceElevated)
+                        .padding(horizontal = 5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "همه موارد",
+                        style = titleStyle,
+                        color = CCloudColors.TextPrimary
+                    )
+                }
             }
         }
     }
@@ -381,85 +681,135 @@ private fun ContinueWatchingCard(
         label = "scale"
     )
 
+    // Two title lines are reserved so the cards of a row line up; a shorter
+    // title stays centred in its plate.
+    val titleStyle = CCloudTypography.BodySmall.copy(fontWeight = FontWeight.Medium)
+    val titlePlateHeight = with(LocalDensity.current) {
+        (titleStyle.lineHeight * 2).toDp()
+    } + 8.dp
+
     Column(
         modifier = modifier
             .width(180.dp)
-            .scale(scale)
-            .clip(RoundedCornerShape(14.dp))
+            .tvFocusScale(scale)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick
             )
-            .focusable(interactionSource = interactionSource)
     ) {
+        // The frame runs down past the title, so the name sits inside the card.
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(105.dp)
                 .clip(RoundedCornerShape(14.dp))
+                .background(CCloudColors.GlassSurface)
                 .border(
                     width = if (isFocused) 2.dp else 1.dp,
                     color = if (isFocused) CCloudColors.GlassBorderFocus else CCloudColors.GlassBorder,
                     shape = RoundedCornerShape(14.dp)
                 )
+                .padding(TvDimens.CardInnerPadding)
         ) {
-            AsyncImage(
-                model = item.poster,
-                contentDescription = item.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-
-            // Dim gradient overlay
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0x55000000))
-            )
-
-            // Play Icon in Center
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(CCloudColors.AccentRed)
-                    .align(Alignment.Center),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.PlayArrow,
-                    contentDescription = "پخش",
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-
-            // Progress bar at bottom of card
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .background(Color(0x66000000))
-                    .align(Alignment.BottomCenter)
-            ) {
+            Column {
                 Box(
                     modifier = Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth(fraction = item.progressFloat)
-                        .background(CCloudColors.AccentRed)
-                )
+                        .fillMaxWidth()
+                        .height(105.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                ) {
+                    AsyncImage(
+                        model = item.poster,
+                        contentDescription = item.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    // Dim gradient overlay
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0x55000000))
+                    )
+
+                    // Play Icon in Center
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(CCloudColors.AccentRed)
+                            .align(Alignment.Center),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = "پخش",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    // Progress bar at bottom of card
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .background(Color(0x66000000))
+                            .align(Alignment.BottomCenter)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(fraction = item.progressFloat)
+                                .background(CCloudColors.AccentRed)
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                        .height(titlePlateHeight)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(CCloudColors.SurfaceElevated)
+                        .padding(horizontal = 5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = item.title,
+                        style = titleStyle,
+                        color = CCloudColors.TextPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        // Latin titles read away from the artwork when flush right.
+                        textAlign = TextUtils.alignFor(item.title)
+                    )
+                }
             }
         }
+    }
+}
 
-        Spacer(modifier = Modifier.height(6.dp))
-
+/**
+ * Row header action. The tinted pill it replaced left an 11sp red caption on a
+ * thin border, which all but vanished next to the bold row title on a TV; a
+ * filled accent chip with white bold text reads from across the room.
+ */
+@Composable
+private fun SeeAllChip(isTv: Boolean, onClick: () -> Unit) {
+    GlassBox(
+        shape = RoundedCornerShape(10.dp),
+        backgroundColor = CCloudColors.AccentRed,
+        borderColor = CCloudColors.AccentRed,
+        onClick = onClick,
+        enableDpadFocus = isTv
+    ) {
         Text(
-            text = item.title,
-            style = CCloudTypography.BodySmall.copy(fontWeight = FontWeight.Medium),
-            color = CCloudColors.TextPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            text = "مشاهده همه",
+            style = CCloudTypography.BodyMedium.copy(fontWeight = FontWeight.Bold),
+            color = Color.White,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
         )
     }
 }
@@ -468,6 +818,7 @@ private fun ContinueWatchingCard(
 private fun MediaHorizontalRow(
     title: String,
     items: List<Movie>,
+    isTv: Boolean,
     onItemClick: (Movie) -> Unit,
     onMoreClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -486,12 +837,9 @@ private fun MediaHorizontalRow(
                 color = CCloudColors.TextPrimary
             )
 
-            Text(
-                text = "مشاهده همه",
-                style = CCloudTypography.LabelSmall,
-                color = CCloudColors.AccentRed,
-                modifier = Modifier.clickable { onMoreClick() }
-            )
+            // A remote cannot tap a bare text link, so "see all" becomes a
+            // focusable chip like every other action on the row.
+            SeeAllChip(isTv = isTv, onClick = onMoreClick)
         }
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -506,7 +854,9 @@ private fun MediaHorizontalRow(
                     posterUrl = movie.image,
                     rating = movie.imdb,
                     year = movie.year,
-                    onClick = { onItemClick(movie) }
+                    onClick = { onItemClick(movie) },
+                    genre = movie.genres.firstOrNull()?.title,
+                    origin = movie.country.primaryOrigin()
                 )
             }
         }
@@ -517,6 +867,7 @@ private fun MediaHorizontalRow(
 private fun SeriesHorizontalRow(
     title: String,
     items: List<Series>,
+    isTv: Boolean,
     onItemClick: (Series) -> Unit,
     onMoreClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -535,12 +886,9 @@ private fun SeriesHorizontalRow(
                 color = CCloudColors.TextPrimary
             )
 
-            Text(
-                text = "مشاهده همه",
-                style = CCloudTypography.LabelSmall,
-                color = CCloudColors.AccentRed,
-                modifier = Modifier.clickable { onMoreClick() }
-            )
+            // A remote cannot tap a bare text link, so "see all" becomes a
+            // focusable chip like every other action on the row.
+            SeeAllChip(isTv = isTv, onClick = onMoreClick)
         }
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -555,7 +903,9 @@ private fun SeriesHorizontalRow(
                     posterUrl = s.image,
                     rating = s.imdb,
                     year = s.year,
-                    onClick = { onItemClick(s) }
+                    onClick = { onItemClick(s) },
+                    genre = s.genres.firstOrNull()?.title,
+                    origin = s.country.primaryOrigin()
                 )
             }
         }
@@ -569,103 +919,175 @@ private fun MiniPosterCard(
     rating: Double,
     year: Int,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    genre: String? = null,
+    origin: String? = null
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
 
     val scale by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (isFocused) 1.08f else 1.0f,
+        targetValue = if (isFocused) TvDimens.FocusScaleCard else 1.0f,
         label = "scale"
     )
+
+    // Two title lines are reserved so the cards of a row line up; a shorter
+    // title stays centred in its plate.
+    val titleStyle = CCloudTypography.BodySmall.copy(fontWeight = FontWeight.Medium)
+    val titlePlateHeight = with(LocalDensity.current) {
+        (titleStyle.lineHeight * 2).toDp()
+    } + 8.dp
 
     Column(
         modifier = modifier
             .width(120.dp)
-            .scale(scale)
-            .clip(RoundedCornerShape(12.dp))
+            .tvFocusScale(scale)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick
             )
-            .focusable(interactionSource = interactionSource)
     ) {
+        // The frame runs down past the title, so the name sits inside the card.
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(175.dp)
                 .clip(RoundedCornerShape(12.dp))
+                .background(CCloudColors.GlassSurface)
                 .border(
                     width = if (isFocused) 2.dp else 1.dp,
                     color = if (isFocused) CCloudColors.GlassBorderFocus else CCloudColors.GlassBorder,
                     shape = RoundedCornerShape(12.dp)
                 )
+                .padding(TvDimens.CardInnerPadding)
         ) {
-            AsyncImage(
-                model = posterUrl,
-                contentDescription = title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-
-            // IMDb rating badge on top right (RTL start)
-            if (rating > 0.0) {
+            Column {
                 Box(
                     modifier = Modifier
-                        .padding(6.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xCC000000))
-                        .padding(horizontal = 5.dp, vertical = 2.dp)
-                        .align(Alignment.TopEnd)
+                        .fillMaxWidth()
+                        .aspectRatio(0.68f)
+                        .clip(RoundedCornerShape(8.dp))
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Star,
-                            contentDescription = null,
-                            tint = CCloudColors.RatingGold,
-                            modifier = Modifier.size(11.dp)
-                        )
-                        Text(
-                            text = String.format("%.1f", rating),
-                            style = CCloudTypography.LabelSmall.copy(
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = Color.White
-                        )
+                    AsyncImage(
+                        model = posterUrl,
+                        contentDescription = title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    // IMDb rating badge on the top corner (RTL start).
+                    if (rating > 0.0) {
+                        Box(
+                            modifier = Modifier
+                                .padding(6.dp)
+                                .align(Alignment.TopStart)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0xCC000000))
+                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Star,
+                                    contentDescription = null,
+                                    tint = CCloudColors.RatingGold,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = String.format("%.1f", rating),
+                                    style = CCloudTypography.LabelSmall.copy(
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+
+                    // Year badge opposite the rating, so the bottom edge is free
+                    // for the genre like it is on the catalog cards.
+                    if (year > 0) {
+                        Box(
+                            modifier = Modifier
+                                .padding(6.dp)
+                                .align(Alignment.TopEnd)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0x99000000))
+                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                        ) {
+                            Text(
+                                text = "$year",
+                                style = CCloudTypography.LabelSmall.copy(fontSize = 11.sp),
+                                // Sits on a black scrim over the poster, not on the card.
+                                color = Color.White
+                            )
+                        }
+                    }
+
+                    // The origin and the genre ride on the artwork, the same way
+                    // they do on the catalog cards: country above, genre below.
+                    if (!origin.isNullOrBlank() || !genre.isNullOrBlank()) {
+                        Column(
+                            modifier = Modifier
+                                .padding(6.dp)
+                                .align(Alignment.BottomStart),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            if (!origin.isNullOrBlank()) {
+                                MiniCardTag(text = origin)
+                            }
+
+                            if (!genre.isNullOrBlank()) {
+                                MiniCardTag(text = genre)
+                            }
+                        }
                     }
                 }
-            }
 
-            // Year badge on bottom
-            if (year > 0) {
                 Box(
                     modifier = Modifier
-                        .padding(6.dp)
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                        .height(titlePlateHeight)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0x99000000))
-                        .padding(horizontal = 4.dp, vertical = 1.dp)
-                        .align(Alignment.BottomStart)
+                        .background(CCloudColors.SurfaceElevated)
+                        .padding(horizontal = 5.dp),
+                    contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "$year",
-                        style = CCloudTypography.LabelSmall.copy(fontSize = 9.sp),
-                        color = CCloudColors.TextSecondary
+                        text = title,
+                        style = titleStyle,
+                        color = CCloudColors.TextPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        // Latin titles read away from the poster when flush right.
+                        textAlign = TextUtils.alignFor(title)
                     )
                 }
             }
         }
+    }
+}
 
-        Spacer(modifier = Modifier.height(6.dp))
-
+// Poster caption on a black scrim, shared by the origin and genre tags.
+@Composable
+private fun MiniCardTag(text: String) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color.Black.copy(alpha = 0.75f))
+            .padding(horizontal = 5.dp, vertical = 2.dp)
+    ) {
         Text(
-            text = title,
-            style = CCloudTypography.BodySmall.copy(fontWeight = FontWeight.Medium),
-            color = CCloudColors.TextPrimary,
+            text = text,
+            style = CCloudTypography.LabelSmall.copy(
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium
+            ),
+            color = Color.White,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

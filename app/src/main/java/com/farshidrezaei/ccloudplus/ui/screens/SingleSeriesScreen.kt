@@ -10,6 +10,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -25,6 +27,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -32,6 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -41,6 +45,8 @@ import com.farshidrezaei.ccloudplus.R
 import com.farshidrezaei.ccloudplus.core.theme.CCloudColors
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTheme
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTypography
+import com.farshidrezaei.ccloudplus.core.utils.DescriptionUtils
+import com.farshidrezaei.ccloudplus.core.utils.DeviceUtils
 import com.farshidrezaei.ccloudplus.core.utils.DownloadUtils
 import com.farshidrezaei.ccloudplus.core.utils.StorageUtils
 import com.farshidrezaei.ccloudplus.data.model.Episode
@@ -49,6 +55,12 @@ import com.farshidrezaei.ccloudplus.data.model.Series
 import com.farshidrezaei.ccloudplus.data.model.Source
 import com.farshidrezaei.ccloudplus.data.model.toFavoriteItem
 import com.farshidrezaei.ccloudplus.player.VideoPlayerActivity
+import com.farshidrezaei.ccloudplus.ui.components.RequestInitialTvFocus
+import com.farshidrezaei.ccloudplus.ui.components.TvDetailAction
+import com.farshidrezaei.ccloudplus.ui.components.TvDetailActions
+import com.farshidrezaei.ccloudplus.ui.components.TvDetailHero
+import com.farshidrezaei.ccloudplus.ui.components.TvDetailTabStrip
+import com.farshidrezaei.ccloudplus.ui.components.TvEpisodeGrid
 import com.farshidrezaei.ccloudplus.ui.viewmodel.SeasonsViewModel
 
 private enum class SeriesDetailTab(val title: String) {
@@ -76,7 +88,9 @@ fun SingleSeriesScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(CCloudTheme.colors.background)
+            // Same palette gradient as the movie page, so both detail screens
+            // share one day/night tone.
+            .background(CCloudTheme.colors.detailGradient)
     ) {
         when {
             isLoading -> {
@@ -132,6 +146,19 @@ private fun SeriesDetailContent(
     val context = LocalContext.current
     val scrollState = rememberScrollState()
 
+    // The TV page is its own composition: the story sits beside the name, so its
+    // sections and its actions are laid out differently from the phone.
+    if (remember(context) { DeviceUtils.isTv(context) }) {
+        TvSeriesDetailContent(
+            series = series,
+            seasons = seasons,
+            isSeasonsLoading = isSeasonsLoading,
+            onBackClick = onBackClick,
+            onPlayEpisode = onPlayEpisode
+        )
+        return
+    }
+
     var isFavorite by remember {
         mutableStateOf(StorageUtils.isFavorite(context, series.id, "series"))
     }
@@ -167,8 +194,8 @@ private fun SeriesDetailContent(
                             colors = listOf(
                                 Color.Black.copy(alpha = 0.5f),
                                 Color.Transparent,
-                                CCloudTheme.colors.background.copy(alpha = 0.8f),
-                                CCloudTheme.colors.background
+                                CCloudTheme.colors.detailGradientStart.copy(alpha = 0.8f),
+                                CCloudTheme.colors.detailGradientStart
                             )
                         )
                     )
@@ -409,6 +436,8 @@ private fun SeriesDetailContent(
                 .padding(horizontal = 20.dp, vertical = 6.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(CCloudTheme.colors.surfaceElevated)
+                // The tab strip is a card like any other on this page.
+                .border(1.dp, CCloudColors.GlassBorder, RoundedCornerShape(10.dp))
                 .padding(4.dp),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -470,12 +499,16 @@ private fun EpisodesTabContent(
     seasonDropdownExpanded: Boolean,
     onDropdownExpandChange: (Boolean) -> Unit,
     onSeasonSelect: (Int) -> Unit,
-    onPlayEpisode: (Episode, Source) -> Unit
+    onPlayEpisode: (Episode, Source) -> Unit,
+    contentPadding: Dp = 20.dp,
+    // A ten-foot screen shows the season as a grid of stills instead of a
+    // column of rows the remote has to walk down.
+    gridEpisodes: Boolean = false
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 12.dp)
+            .padding(horizontal = contentPadding, vertical = 12.dp)
     ) {
         if (isLoading) {
             Box(
@@ -509,13 +542,38 @@ private fun EpisodesTabContent(
 
         // Season Selector Dropdown
         Box(modifier = Modifier.fillMaxWidth()) {
+            val selectorInteraction = remember { MutableInteractionSource() }
+            val selectorFocused by selectorInteraction.collectIsFocusedAsState()
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
                     .background(CCloudTheme.colors.surfaceCard)
-                    .border(1.dp, CCloudColors.GlassBorder, RoundedCornerShape(10.dp))
-                    .clickable { onDropdownExpandChange(true) }
+                    // The row is the only way into the seasons, so the remote
+                    // gets the same accent fill and ring every other control
+                    // carries.
+                    .background(
+                        color = if (selectorFocused) {
+                            CCloudColors.AccentRed.copy(alpha = 0.16f)
+                        } else {
+                            Color.Transparent
+                        },
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                    .border(
+                        width = if (selectorFocused) 2.dp else 1.dp,
+                        color = if (selectorFocused) {
+                            CCloudColors.GlassBorderFocus
+                        } else {
+                            CCloudColors.GlassBorder
+                        },
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                    .clickable(
+                        interactionSource = selectorInteraction,
+                        indication = null
+                    ) { onDropdownExpandChange(true) }
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -523,7 +581,7 @@ private fun EpisodesTabContent(
                 Text(
                     text = currentSeason.title,
                     style = CCloudTypography.TitleMedium,
-                    color = CCloudTheme.colors.textPrimary
+                    color = if (selectorFocused) CCloudColors.AccentRed else CCloudTheme.colors.textPrimary
                 )
                 Icon(
                     imageVector = Icons.Default.KeyboardArrowDown,
@@ -557,12 +615,21 @@ private fun EpisodesTabContent(
         Spacer(modifier = Modifier.height(14.dp))
 
         // Episodes List
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            currentSeason.episodes.forEach { episode ->
-                EpisodeGlassCard(
-                    episode = episode,
-                    onPlay = { source -> onPlayEpisode(episode, source) }
-                )
+        if (gridEpisodes) {
+            TvEpisodeGrid(
+                episodes = currentSeason.episodes,
+                onPlay = { episode ->
+                    episode.sources.firstOrNull()?.let { onPlayEpisode(episode, it) }
+                }
+            )
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                currentSeason.episodes.forEach { episode ->
+                    EpisodeGlassCard(
+                        episode = episode,
+                        onPlay = { source -> onPlayEpisode(episode, source) }
+                    )
+                }
             }
         }
     }
@@ -597,6 +664,7 @@ private fun EpisodeGlassCard(
                     .height(52.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(CCloudColors.SurfaceDark)
+                    .border(1.dp, CCloudColors.GlassBorder, RoundedCornerShape(8.dp))
             ) {
                 if (episode.image.isNotBlank()) {
                     AsyncImage(
@@ -705,6 +773,7 @@ private fun EpisodeGlassCard(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
                             .background(CCloudTheme.colors.surfaceElevated)
+                            .border(1.dp, CCloudColors.GlassBorder, RoundedCornerShape(8.dp))
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
@@ -779,35 +848,48 @@ private fun EpisodeGlassCard(
 }
 
 @Composable
-private fun AboutTabContent(series: Series) {
+private fun AboutTabContent(series: Series, contentPadding: Dp = 20.dp) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = contentPadding, vertical = 12.dp)
     ) {
-        Text(
-            text = "خلاصه داستان",
-            style = CCloudTypography.TitleMedium,
-            color = CCloudTheme.colors.textPrimary
-        )
+        // The synopsis is a card here too, matching every other block on the
+        // detail page instead of floating as bare text.
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(CCloudTheme.colors.surfaceCard)
+                .border(1.dp, CCloudColors.GlassBorder, RoundedCornerShape(14.dp))
+                .padding(16.dp)
+        ) {
+            Text(
+                text = "خلاصه داستان",
+                style = CCloudTypography.TitleSmall.copy(fontWeight = FontWeight.Bold),
+                color = CCloudTheme.colors.textPrimary
+            )
 
-        val synopsis = series.description.ifBlank { "خلاصه‌ای برای این سریال ثبت نشده است." }
-        Text(
-            text = synopsis,
-            style = CCloudTypography.BodyMedium,
-            color = CCloudTheme.colors.textSecondary,
-            lineHeight = 22.sp
-        )
+            Spacer(modifier = Modifier.height(8.dp))
+
+            val synopsis = DescriptionUtils.synopsis(series.description)
+                .ifBlank { "خلاصه‌ای برای این سریال ثبت نشده است." }
+            Text(
+                text = synopsis,
+                style = CCloudTypography.BodyMedium,
+                color = CCloudTheme.colors.textSecondary,
+                lineHeight = 22.sp
+            )
+        }
     }
 }
 
 @Composable
-private fun SpecsTabContent(series: Series) {
+private fun SpecsTabContent(series: Series, contentPadding: Dp = 20.dp) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = contentPadding, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         SpecRow(label = "نوع محتوا", value = "سریال تلویزیونی")
@@ -851,5 +933,139 @@ private fun SpecRow(label: String, value: String) {
             style = CCloudTypography.BodySmall.copy(fontWeight = FontWeight.Bold),
             color = CCloudTheme.colors.textPrimary
         )
+    }
+}
+
+/**
+ * The series page on Android TV.
+ *
+ * The name and the story share the top of the page, and the play action sits on
+ * one line under it, so a remote never has to walk down a stack of controls.
+ */
+@Composable
+private fun TvSeriesDetailContent(
+    series: Series,
+    seasons: List<Season>,
+    isSeasonsLoading: Boolean,
+    onBackClick: () -> Unit,
+    onPlayEpisode: (Episode, Source) -> Unit
+) {
+    val context = LocalContext.current
+    var isFavorite by remember {
+        mutableStateOf(StorageUtils.isFavorite(context, series.id, "series"))
+    }
+    var selectedSeasonIndex by remember { mutableStateOf(0) }
+    var seasonDropdownExpanded by remember { mutableStateOf(false) }
+
+    val synopsis = remember(series.description) { DescriptionUtils.synopsis(series.description) }
+    val cast = remember(series.description) { DescriptionUtils.cast(series.description) }
+    val director = remember(series.description) { DescriptionUtils.director(series.description) }
+    val country = remember(series.country) { series.country.joinToString("، ") { it.title } }
+
+    // The hero already carries the story and the specs, so the page only keeps
+    // the sections it cannot show; a title without a story keeps the tab as its
+    // only source.
+    val tabs = remember(synopsis) {
+        SeriesDetailTab.entries.filter {
+            it != SeriesDetailTab.SPECS && (it != SeriesDetailTab.ABOUT || synopsis.isBlank())
+        }
+    }
+    var selectedTab by remember(tabs) { mutableStateOf(tabs.first()) }
+
+    val firstEpisode = seasons.firstOrNull()?.episodes?.firstOrNull()
+    val firstSource = firstEpisode?.sources?.firstOrNull()
+
+    val playFocus = remember { FocusRequester() }
+    RequestInitialTvFocus(playFocus)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            // The banner hands over to this colour, so the page below it is the
+            // same colour and the artwork leaves no edge behind.
+            .background(CCloudTheme.colors.background)
+            .verticalScroll(rememberScrollState())
+    ) {
+        TvDetailHero(
+            title = series.title,
+            posterUrl = series.image,
+            backdropUrl = series.cover.ifBlank { series.image },
+            imdb = series.imdb,
+            year = series.year,
+            duration = series.duration,
+            genres = series.genres,
+            cast = cast,
+            director = director,
+            country = country,
+            synopsis = synopsis,
+            aboutTitle = SeriesDetailTab.ABOUT.title,
+            isFavorite = isFavorite,
+            onBackClick = onBackClick,
+            onToggleFavorite = {
+                if (isFavorite) {
+                    StorageUtils.removeFavorite(context, series.id, "series")
+                    isFavorite = false
+                    Toast.makeText(context, "از نشان‌شده‌ها حذف شد", Toast.LENGTH_SHORT).show()
+                } else {
+                    StorageUtils.saveFavorite(context, series.toFavoriteItem())
+                    isFavorite = true
+                    Toast.makeText(context, "به نشان‌شده‌ها اضافه شد", Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        TvDetailActions(
+            actions = listOf(
+                TvDetailAction(
+                    label = if (seasons.isNotEmpty()) "تماشای ${seasons.first().title}" else "تماشای سریال",
+                    icon = Icons.Default.PlayArrow,
+                    isPrimary = true
+                ) {
+                    if (firstEpisode != null && firstSource != null) {
+                        onPlayEpisode(firstEpisode, firstSource)
+                    } else {
+                        Toast.makeText(context, "در حال بارگیری فصل‌ها...", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            ),
+            focusRequester = playFocus,
+            modifier = Modifier.padding(horizontal = 32.dp)
+        )
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        TvDetailTabStrip(
+            titles = tabs.map { it.title },
+            selectedIndex = tabs.indexOf(selectedTab),
+            onSelect = { selectedTab = tabs[it] },
+            modifier = Modifier.padding(horizontal = 32.dp)
+        )
+
+        when (selectedTab) {
+            SeriesDetailTab.EPISODES -> EpisodesTabContent(
+                seasons = seasons,
+                isLoading = isSeasonsLoading,
+                selectedSeasonIndex = selectedSeasonIndex,
+                seasonDropdownExpanded = seasonDropdownExpanded,
+                onDropdownExpandChange = { seasonDropdownExpanded = it },
+                onSeasonSelect = {
+                    selectedSeasonIndex = it
+                    seasonDropdownExpanded = false
+                },
+                onPlayEpisode = onPlayEpisode,
+                contentPadding = 32.dp,
+                gridEpisodes = true
+            )
+
+            // Only reachable when the hero had no story to show.
+            SeriesDetailTab.ABOUT -> AboutTabContent(series = series, contentPadding = 32.dp)
+
+            // The specs are part of the banner now, so this tab is never offered.
+            SeriesDetailTab.SPECS -> Unit
+        }
+
+        Spacer(modifier = Modifier.height(48.dp))
     }
 }

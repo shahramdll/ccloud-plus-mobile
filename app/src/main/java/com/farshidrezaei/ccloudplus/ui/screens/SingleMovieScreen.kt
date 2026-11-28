@@ -25,6 +25,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -40,12 +41,20 @@ import com.farshidrezaei.ccloudplus.R
 import com.farshidrezaei.ccloudplus.core.theme.CCloudColors
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTheme
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTypography
+import com.farshidrezaei.ccloudplus.core.utils.DescriptionUtils
+import com.farshidrezaei.ccloudplus.core.utils.DeviceUtils
 import com.farshidrezaei.ccloudplus.core.utils.DownloadUtils
 import com.farshidrezaei.ccloudplus.core.utils.StorageUtils
 import com.farshidrezaei.ccloudplus.data.model.Movie
 import com.farshidrezaei.ccloudplus.data.model.Source
 import com.farshidrezaei.ccloudplus.data.model.toFavoriteItem
 import com.farshidrezaei.ccloudplus.player.VideoPlayerActivity
+import com.farshidrezaei.ccloudplus.ui.components.RequestInitialTvFocus
+import com.farshidrezaei.ccloudplus.ui.components.TvDetailAction
+import com.farshidrezaei.ccloudplus.ui.components.TvDetailActions
+import com.farshidrezaei.ccloudplus.ui.components.TvDetailHero
+import com.farshidrezaei.ccloudplus.ui.components.TvInlinePill
+import com.farshidrezaei.ccloudplus.ui.components.TvQualityChip
 
 private enum class MovieDetailTab(val title: String) {
     ABOUT("درباره فیلم"),
@@ -70,7 +79,9 @@ fun SingleMovieScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(CCloudTheme.colors.background)
+            // The page sits on the palette gradient, so day and night each get
+            // their own soft tint instead of a single flat colour.
+            .background(CCloudTheme.colors.detailGradient)
     ) {
         when {
             isLoading -> {
@@ -131,6 +142,14 @@ private fun MovieDetailContent(
     onPlaySource: (Source) -> Unit
 ) {
     val context = LocalContext.current
+
+    // The TV page is its own composition: the story sits beside the name, so its
+    // sections and its actions are laid out differently from the phone.
+    if (remember(context) { DeviceUtils.isTv(context) }) {
+        TvMovieDetailContent(movie = movie, onBackClick = onBackClick, onPlaySource = onPlaySource)
+        return
+    }
+
     var selectedTab by remember { mutableStateOf(MovieDetailTab.ABOUT) }
     var isDescriptionExpanded by remember { mutableStateOf(false) }
     var isFavorite by remember { mutableStateOf(StorageUtils.isFavorite(context, movie.id, "movie")) }
@@ -167,8 +186,8 @@ private fun MovieDetailContent(
                             colors = listOf(
                                 Color(0x99000000),
                                 Color.Transparent,
-                                CCloudTheme.colors.background.copy(alpha = 0.85f),
-                                CCloudTheme.colors.background
+                                CCloudTheme.colors.detailGradientStart.copy(alpha = 0.85f),
+                                CCloudTheme.colors.detailGradientStart
                             )
                         )
                     )
@@ -190,7 +209,7 @@ private fun MovieDetailContent(
                         .size(42.dp)
                         .clip(CircleShape)
                         .background(Color(0x66000000))
-                        .border(1.dp, Color(0x33FFFFFF), CircleShape)
+                        .border(1.dp, CCloudColors.AccentRed.copy(alpha = 0.85f), CircleShape)
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -239,7 +258,7 @@ private fun MovieDetailContent(
                         .size(42.dp)
                         .clip(CircleShape)
                         .background(Color(0x66000000))
-                        .border(1.dp, Color(0x33FFFFFF), CircleShape)
+                        .border(1.dp, CCloudColors.AccentRed.copy(alpha = 0.85f), CircleShape)
                 ) {
                     Icon(
                         imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
@@ -265,7 +284,7 @@ private fun MovieDetailContent(
                         .width(105.dp)
                         .height(150.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(12.dp))
+                        .border(1.dp, CCloudColors.GlassBorder, RoundedCornerShape(12.dp))
                 ) {
                     AsyncImage(
                         model = movie.image,
@@ -286,7 +305,9 @@ private fun MovieDetailContent(
                             fontWeight = FontWeight.Bold,
                             fontSize = 20.sp
                         ),
-                        color = Color.White,
+                        // The vignette fades into the page background, so the
+                        // title has to follow the palette instead of staying white.
+                        color = CCloudTheme.colors.textPrimary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -329,7 +350,7 @@ private fun MovieDetailContent(
                             Text(
                                 text = "IMDb",
                                 style = CCloudTypography.LabelSmall,
-                                color = CCloudColors.TextMuted
+                                color = CCloudTheme.colors.textSecondary
                             )
                         }
                     }
@@ -344,13 +365,14 @@ private fun MovieDetailContent(
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(8.dp))
-                                        .background(Color(0x33FFFFFF))
+                                        .background(CCloudTheme.colors.surfaceCard)
+                                        .border(0.8.dp, CCloudTheme.colors.glassBorder, RoundedCornerShape(8.dp))
                                         .padding(horizontal = 8.dp, vertical = 3.dp)
                                 ) {
                                     Text(
                                         text = genre.title,
                                         style = CCloudTypography.LabelSmall,
-                                        color = Color.White
+                                        color = CCloudTheme.colors.textSecondary
                                     )
                                 }
                             }
@@ -513,8 +535,10 @@ private fun MovieDetailContent(
         ) {
             when (selectedTab) {
                 MovieDetailTab.ABOUT -> {
+                    // The API bundles the metadata sheet with the story.
+                    val synopsis = DescriptionUtils.synopsis(movie.description)
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        if (movie.description.isNotBlank()) {
+                        if (synopsis.isNotBlank()) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -531,7 +555,7 @@ private fun MovieDetailContent(
                                     )
                                     Spacer(modifier = Modifier.height(8.dp))
                                     Text(
-                                        text = movie.description,
+                                        text = synopsis,
                                         style = CCloudTypography.BodyMedium,
                                         color = CCloudTheme.colors.textSecondary,
                                         maxLines = if (isDescriptionExpanded) Int.MAX_VALUE else 3,
@@ -539,7 +563,7 @@ private fun MovieDetailContent(
                                         lineHeight = 22.sp,
                                         modifier = Modifier.animateContentSize()
                                     )
-                                    if (movie.description.length > 120) {
+                                    if (synopsis.length > 120) {
                                         Spacer(modifier = Modifier.height(6.dp))
                                         Text(
                                             text = if (isDescriptionExpanded) "بستن متن" else "نمایش بیشتر...",
@@ -686,7 +710,7 @@ private fun QualityItemCard(
             modifier = Modifier
                 .size(36.dp)
                 .clip(CircleShape)
-                .background(Color(0x1AFFFFFF))
+                .background(CCloudTheme.colors.surfaceElevated)
         ) {
             Icon(
                 imageVector = Icons.Default.Download,
@@ -724,5 +748,184 @@ private fun SpecRowCard(
             style = CCloudTypography.BodyMedium.copy(fontWeight = FontWeight.Bold),
             color = CCloudTheme.colors.textPrimary
         )
+    }
+}
+
+/**
+ * The movie page on Android TV.
+ *
+ * The name and the story share the top of the page, and every action sits on one
+ * line under it, so a remote never has to walk down a stack of buttons.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TvMovieDetailContent(
+    movie: Movie,
+    onBackClick: () -> Unit,
+    onPlaySource: (Source) -> Unit
+) {
+    val context = LocalContext.current
+    var isFavorite by remember { mutableStateOf(StorageUtils.isFavorite(context, movie.id, "movie")) }
+    val defaultSource = remember(movie.sources) {
+        movie.sources.firstOrNull { it.url.isNotBlank() }
+    }
+
+    val synopsis = remember(movie.description) { DescriptionUtils.synopsis(movie.description) }
+    val cast = remember(movie.description) { DescriptionUtils.cast(movie.description) }
+    val director = remember(movie.description) { DescriptionUtils.director(movie.description) }
+    val country = remember(movie.country) { movie.country.joinToString("، ") { it.title } }
+
+    // The hero already carries the story and the specs, so the page only keeps
+    // the sections it cannot show; a title without a story keeps the tab as its
+    // only source.
+    val tabs = remember(synopsis) {
+        MovieDetailTab.entries.filter {
+            it != MovieDetailTab.SPECS && (it != MovieDetailTab.ABOUT || synopsis.isBlank())
+        }
+    }
+    var selectedTab by remember(tabs) { mutableStateOf(tabs.first()) }
+
+    val playFocus = remember { FocusRequester() }
+    RequestInitialTvFocus(playFocus)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            // The banner hands over to this colour, so the page below it is the
+            // same colour and the artwork leaves no edge behind.
+            .background(CCloudTheme.colors.background)
+            .verticalScroll(rememberScrollState())
+    ) {
+        TvDetailHero(
+            title = movie.title,
+            posterUrl = movie.image,
+            backdropUrl = movie.cover.ifBlank { movie.image },
+            imdb = movie.imdb,
+            year = movie.year,
+            duration = movie.duration,
+            genres = movie.genres,
+            cast = cast,
+            director = director,
+            country = country,
+            synopsis = synopsis,
+            aboutTitle = MovieDetailTab.ABOUT.title,
+            isFavorite = isFavorite,
+            onBackClick = onBackClick,
+            onToggleFavorite = {
+                if (isFavorite) {
+                    StorageUtils.removeFavorite(context, movie.id, "movie")
+                    isFavorite = false
+                    Toast.makeText(context, "از نشان‌شده‌ها حذف شد", Toast.LENGTH_SHORT).show()
+                } else {
+                    StorageUtils.saveFavorite(context, movie.toFavoriteItem())
+                    isFavorite = true
+                    Toast.makeText(context, "به نشان‌شده‌ها افزوده شد", Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        TvDetailActions(
+            actions = listOf(
+                TvDetailAction("تماشای فیلم", Icons.Default.PlayArrow, isPrimary = true) {
+                    val source = defaultSource
+                    if (source != null) {
+                        onPlaySource(source)
+                    } else {
+                        Toast.makeText(context, "لینک پخشی برای این فیلم یافت نشد", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                TvDetailAction("پلیر خارجی", Icons.Default.OpenInNew) {
+                    val url = defaultSource?.url ?: ""
+                    if (url.isNotBlank()) {
+                        try {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW).apply {
+                                    setDataAndType(Uri.parse(url), "video/*")
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                            )
+                        } catch (e: Exception) {
+                            Toast.makeText(context, "پلیر خارجی یافت نشد", Toast.LENGTH_SHORT).show()
+                        }
+                    } else {
+                        Toast.makeText(context, "لینک ویدیو موجود نیست", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                TvDetailAction("دانلود", Icons.Default.Download) {
+                    val url = defaultSource?.url ?: ""
+                    if (url.isNotBlank()) {
+                        DownloadUtils.openUrl(context, url)
+                    } else {
+                        Toast.makeText(context, "لینک دانلود موجود نیست", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                TvDetailAction("کپی لینک", Icons.Default.ContentCopy) {
+                    val url = defaultSource?.url ?: ""
+                    if (url.isNotBlank()) {
+                        DownloadUtils.copyToClipboard(context, url)
+                    } else {
+                        Toast.makeText(context, "لینکی برای کپی وجود ندارد", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            ),
+            focusRequester = playFocus,
+            modifier = Modifier.padding(horizontal = 32.dp)
+        )
+
+        Spacer(modifier = Modifier.height(28.dp))
+
+        // The section pill and the qualities share one or two lines, so the
+        // remote walks a single row instead of dropping into a stack of
+        // full-width cards.
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 32.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            tabs.forEach { tab ->
+                TvInlinePill(
+                    text = tab.title,
+                    selected = tab == selectedTab,
+                    onClick = { selectedTab = tab }
+                )
+            }
+
+            if (selectedTab == MovieDetailTab.QUALITIES) {
+                if (movie.sources.isEmpty()) {
+                    Text(
+                        text = "هیچ کیفیتی برای این فیلم ثبت نشده است.",
+                        style = CCloudTypography.LabelSmall,
+                        color = CCloudTheme.colors.textMuted,
+                        modifier = Modifier.padding(top = 15.dp)
+                    )
+                } else {
+                    movie.sources.forEach { source ->
+                        TvQualityChip(
+                            label = source.quality.ifBlank { "کیفیت استاندارد" },
+                            onPlay = { onPlaySource(source) },
+                            onDownload = { DownloadUtils.openUrl(context, source.url) }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Only reachable when the hero had no story to show.
+        if (selectedTab == MovieDetailTab.ABOUT) {
+            Text(
+                text = "خلاصه‌ای برای این فیلم ثبت نشده است.",
+                style = CCloudTypography.BodyMedium,
+                color = CCloudTheme.colors.textMuted,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 32.dp, end = 32.dp, top = 16.dp)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(48.dp))
     }
 }

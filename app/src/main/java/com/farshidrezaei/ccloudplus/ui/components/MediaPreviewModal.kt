@@ -35,7 +35,7 @@ fun MediaPreviewModal(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = CCloudColors.SurfaceDark,
+        containerColor = CCloudColors.OnDarkSurface,
         scrimColor = Color.Black.copy(alpha = 0.75f),
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         dragHandle = {
@@ -76,7 +76,8 @@ fun MediaPreviewModal(
                 ) {
                     Text(
                         text = movie.title,
-                        style = CCloudTypography.TitleLarge
+                        style = CCloudTypography.TitleLarge,
+                        color = CCloudColors.OnDarkPrimary
                     )
 
                     Spacer(modifier = Modifier.height(6.dp))
@@ -97,32 +98,32 @@ fun MediaPreviewModal(
                             Text(
                                 text = String.format("%.1f", movie.imdb),
                                 style = CCloudTypography.BadgeText,
-                                color = CCloudColors.TextPrimary
+                                color = CCloudColors.OnDarkPrimary
                             )
                         }
 
                         Text(
                             text = "•",
                             style = CCloudTypography.LabelSmall,
-                            color = CCloudColors.TextMuted
+                            color = CCloudColors.OnDarkSecondary
                         )
 
                         Text(
                             text = "${movie.year}",
                             style = CCloudTypography.LabelSmall,
-                            color = CCloudColors.TextSecondary
+                            color = CCloudColors.OnDarkSecondary
                         )
 
                         if (!movie.duration.isNullOrBlank()) {
                             Text(
                                 text = "•",
                                 style = CCloudTypography.LabelSmall,
-                                color = CCloudColors.TextMuted
+                                color = CCloudColors.OnDarkSecondary
                             )
                             Text(
                                 text = movie.duration,
                                 style = CCloudTypography.LabelSmall,
-                                color = CCloudColors.TextSecondary
+                                color = CCloudColors.OnDarkSecondary
                             )
                         }
                     }
@@ -133,7 +134,7 @@ fun MediaPreviewModal(
                     Text(
                         text = movie.genres.joinToString("، ") { it.title },
                         style = CCloudTypography.LabelSmall,
-                        color = CCloudColors.TextSecondary
+                        color = CCloudColors.OnDarkSecondary
                     )
                 }
             }
@@ -145,6 +146,7 @@ fun MediaPreviewModal(
                 Text(
                     text = movie.description,
                     style = CCloudTypography.BodyMedium,
+                    color = CCloudColors.OnDarkSecondary,
                     maxLines = 4
                 )
             }
@@ -181,7 +183,7 @@ fun MediaPreviewModal(
                         Icon(
                             imageVector = Icons.Default.Favorite,
                             contentDescription = null,
-                            tint = if (isFavorite) CCloudColors.AccentRed else Color.White,
+                            tint = if (isFavorite) CCloudColors.AccentRed else CCloudColors.TextPrimary,
                             modifier = Modifier.size(16.dp)
                         )
                     },

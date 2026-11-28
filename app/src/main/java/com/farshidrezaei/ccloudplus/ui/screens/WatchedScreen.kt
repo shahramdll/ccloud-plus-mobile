@@ -1,0 +1,399 @@
+package com.farshidrezaei.ccloudplus.ui.screens
+
+import android.content.Intent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavController
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import coil.compose.AsyncImage
+import com.farshidrezaei.ccloudplus.core.theme.CCloudColors
+import com.farshidrezaei.ccloudplus.core.theme.CCloudTheme
+import com.farshidrezaei.ccloudplus.core.theme.CCloudTypography
+import com.farshidrezaei.ccloudplus.core.theme.TvDimens
+import com.farshidrezaei.ccloudplus.core.utils.DeviceUtils
+import com.farshidrezaei.ccloudplus.core.utils.StorageUtils
+import com.farshidrezaei.ccloudplus.core.utils.TextUtils
+import com.farshidrezaei.ccloudplus.data.model.ContinueWatchingItem
+import com.farshidrezaei.ccloudplus.player.VideoPlayerActivity
+import com.farshidrezaei.ccloudplus.ui.components.RequestInitialTvFocus
+import com.farshidrezaei.ccloudplus.ui.components.TvButton
+import com.farshidrezaei.ccloudplus.ui.components.TvIconButton
+import com.farshidrezaei.ccloudplus.ui.components.tvFocusScale
+import com.farshidrezaei.ccloudplus.ui.navigation.AppScreens
+import com.farshidrezaei.ccloudplus.ui.navigation.navigateToTab
+
+/**
+ * Everything the viewer has started, newest first.
+ *
+ * Home only teases five titles, so this page is where the whole history lives;
+ * every card resumes its own title from the position stored on the device.
+ */
+@Composable
+fun WatchedScreen(navController: NavController) {
+    val context = LocalContext.current
+    val isTv = remember { DeviceUtils.isTv(context) }
+
+    var items by remember { mutableStateOf(StorageUtils.getContinueWatchingList(context)) }
+    LaunchedEffect(Unit) {
+        items = StorageUtils.getContinueWatchingList(context)
+    }
+
+    // Watching changes the positions and can even finish a title, so the page
+    // reloads every time the player closes and leaves its activity behind.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                items = StorageUtils.getContinueWatchingList(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // The remote needs a starting point; the header alone cannot take it.
+    val firstItemRequester = remember { FocusRequester() }
+    RequestInitialTvFocus(firstItemRequester, enabled = isTv && items.isNotEmpty())
+
+    // Coming back from the player should land on the card that was pressed.
+    var focusedIndex by rememberSaveable { mutableIntStateOf(0) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CCloudTheme.colors.background)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(
+                    start = if (isTv) TvDimens.Overscan else 16.dp,
+                    end = if (isTv) TvDimens.Overscan else 16.dp,
+                    top = 12.dp,
+                    bottom = if (isTv) TvDimens.ListBottomPadding else 96.dp
+                )
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TvIconButton(
+                    onClick = { navController.popBackStack() },
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(CCloudColors.GlassSurface)
+                ) { focused ->
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "بازگشت",
+                        tint = if (focused) CCloudColors.AccentRed else CCloudColors.TextPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column {
+                    Text(
+                        text = "مشاهده‌شده‌ها",
+                        style = CCloudTypography.TitleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = CCloudColors.TextPrimary
+                    )
+                    Text(
+                        text = "${items.size} مورد، از آخرین پخش",
+                        style = CCloudTypography.LabelSmall,
+                        color = CCloudColors.TextMuted
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            if (items.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 32.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.History,
+                            contentDescription = null,
+                            tint = CCloudColors.TextMuted,
+                            modifier = Modifier.size(56.dp)
+                        )
+                        Text(
+                            text = "هنوز چیزی تماشا نکرده‌اید",
+                            style = CCloudTypography.BodyMedium,
+                            color = CCloudColors.TextSecondary
+                        )
+                        Text(
+                            text = "هر فیلم یا قسمتی که باز کنید، از همین‌جا ادامه پیدا می‌کند.",
+                            style = CCloudTypography.LabelSmall,
+                            color = CCloudColors.TextMuted
+                        )
+                        TvButton(
+                            onClick = { navController.navigateToTab(AppScreens.Home.route) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CCloudColors.AccentRed
+                            ),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("مرور فیلم‌ها", color = Color.White)
+                        }
+                    }
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(if (isTv) TvDimens.GridColumns else 3),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(
+                        if (isTv) TvDimens.GridSpacing else 10.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(
+                        if (isTv) TvDimens.GridSpacing else 12.dp
+                    )
+                ) {
+                    itemsIndexed(
+                        items = items,
+                        key = { _, item -> "${item.type}_${item.id}" }
+                    ) { index, item ->
+                        WatchedCard(
+                            item = item,
+                            isTv = isTv,
+                            onClick = { startWatching(context, item) },
+                            focusRequester = if (index == focusedIndex) firstItemRequester else null,
+                            modifier = if (isTv) {
+                                Modifier.onFocusChanged {
+                                    if (it.isFocused) focusedIndex = index
+                                }
+                            } else {
+                                Modifier
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Opens the film or the episode at the position stored for it. */
+private fun startWatching(
+    context: android.content.Context,
+    item: ContinueWatchingItem
+) {
+    val intent = Intent(context, VideoPlayerActivity::class.java).apply {
+        putExtra("video_url", item.videoUrl)
+        putExtra("video_title", item.title)
+        putExtra("media_id", item.id)
+        putExtra("media_type", item.type)
+        putExtra("media_poster", item.poster)
+        putExtra("seek_to", item.positionMs)
+    }
+    context.startActivity(intent)
+}
+
+@Composable
+private fun WatchedCard(
+    item: ContinueWatchingItem,
+    isTv: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    focusRequester: FocusRequester? = null
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
+
+    val scale by animateFloatAsState(
+        targetValue = if (isFocused) TvDimens.FocusScaleCard else 1.0f,
+        animationSpec = tween(180),
+        label = "watched_scale"
+    )
+
+    val titleStyle = if (isTv) {
+        CCloudTypography.TitleSmall.copy(fontSize = TvDimens.CardTitleSize)
+    } else {
+        CCloudTypography.TitleSmall
+    }
+    val titlePlateHeight = with(LocalDensity.current) {
+        (titleStyle.lineHeight * 2).toDp()
+    } + 10.dp
+
+    Column(
+        modifier = modifier
+            .tvFocusScale(scale)
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (isFocused) {
+                        Modifier.shadow(16.dp, RoundedCornerShape(14.dp), spotColor = CCloudColors.AccentRedGlow)
+                    } else Modifier
+                )
+                .clip(RoundedCornerShape(14.dp))
+                .background(CCloudColors.GlassSurface)
+                .border(
+                    width = if (isFocused) 2.dp else 1.dp,
+                    color = if (isFocused) CCloudColors.GlassBorderFocus else CCloudColors.GlassBorder,
+                    shape = RoundedCornerShape(14.dp)
+                )
+                .padding(TvDimens.CardInnerPadding)
+        ) {
+            Column {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        // The stills of the history are landscape, so the card
+                        // follows their frame instead of the poster ratio.
+                        .aspectRatio(16f / 9f)
+                        .clip(RoundedCornerShape(10.dp))
+                ) {
+                    AsyncImage(
+                        model = item.poster,
+                        contentDescription = item.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0x44000000))
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(CCloudColors.AccentRed)
+                            .align(Alignment.Center),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = "ادامه پخش",
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .background(Color(0x66000000))
+                            .align(Alignment.BottomCenter)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(item.progressFloat)
+                                .background(CCloudColors.AccentRed)
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                        .height(titlePlateHeight)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(CCloudColors.SurfaceElevated)
+                        .background(
+                            if (isFocused) CCloudColors.AccentRed.copy(alpha = 0.16f) else Color.Transparent
+                        )
+                        .padding(horizontal = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = item.title,
+                        style = titleStyle,
+                        color = CCloudColors.TextPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextUtils.alignFor(item.title)
+                    )
+                }
+
+                Text(
+                    // Persian first, otherwise the paragraph turns Latin and the
+                    // caption drifts to the wrong edge of the card.
+                    text = "باقی‌مانده: ${formatRemaining(item.durationMs - item.positionMs)}",
+                    style = CCloudTypography.LabelSmall,
+                    color = CCloudColors.TextMuted,
+                    maxLines = 1,
+                    modifier = Modifier.padding(top = 4.dp, start = 2.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
+    }
+}
+
+/** h:mm:ss for long titles, m:ss for short ones; empty when unknown. */
+private fun formatRemaining(remainingMs: Long): String {
+    if (remainingMs <= 0L) return "--:--"
+    val totalSeconds = remainingMs / 1000
+    val hours = totalSeconds / 3600
+    val minutes = (totalSeconds % 3600) / 60
+    val seconds = totalSeconds % 60
+    return if (hours > 0) {
+        String.format("%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format("%d:%02d", minutes, seconds)
+    }
+}

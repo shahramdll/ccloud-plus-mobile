@@ -7,7 +7,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
@@ -22,17 +21,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.currentBackStackEntryAsState
 import com.farshidrezaei.ccloudplus.R
 import com.farshidrezaei.ccloudplus.core.theme.CCloudColors
+import com.farshidrezaei.ccloudplus.core.theme.CCloudTheme
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTypography
+import com.farshidrezaei.ccloudplus.ui.components.tvFocusFrame
+import com.farshidrezaei.ccloudplus.ui.components.tvFocusScale
 
 @Composable
 fun GlassSidebarNavigation(
@@ -41,12 +41,16 @@ fun GlassSidebarNavigation(
 ) {
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
+    // A shelf page inside the Movies/Series tab must keep that tab marked.
+    val currentTab = AppScreens.tabRouteOf(currentRoute)
 
     Box(
         modifier = modifier
             .fillMaxHeight()
             .width(84.dp)
-            .background(Color(0xF0090A0E))
+            // Follows the palette: a hardcoded dark rail made the text-colored
+            // icons unreadable whenever the light theme was active.
+            .background(CCloudTheme.colors.surface)
             .border(width = 1.dp, color = CCloudColors.GlassBorder)
             .padding(vertical = 20.dp)
     ) {
@@ -70,7 +74,7 @@ fun GlassSidebarNavigation(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 AppScreens.navigationItems.forEach { screen ->
-                    val isSelected = currentRoute == screen.route
+                    val isSelected = currentTab == screen.route
                     val interactionSource = remember { MutableInteractionSource() }
                     val isFocused by interactionSource.collectIsFocusedAsState()
 
@@ -88,34 +92,25 @@ fun GlassSidebarNavigation(
 
                     Box(
                         modifier = Modifier
-                            .scale(scale)
+                            .tvFocusScale(scale)
                             .size(54.dp)
                             .clip(RoundedCornerShape(14.dp))
+                            // The page you are on keeps a solid tile; the remote
+                            // cursor adds the accent wash and ring on top of it.
                             .background(
-                                if (isSelected) CCloudColors.GlassSurfaceElevated
-                                else if (isFocused) CCloudColors.GlassSurfaceHover
-                                else Color.Transparent
+                                if (isSelected) CCloudColors.GlassSurfaceElevated else Color.Transparent
                             )
-                            .border(
-                                width = if (isFocused) 2.dp else if (isSelected) 1.dp else 0.dp,
-                                color = if (isFocused) CCloudColors.GlassBorderFocus else CCloudColors.AccentRed,
-                                shape = RoundedCornerShape(14.dp)
-                            )
+                            .tvFocusFrame(isFocused, RoundedCornerShape(14.dp), washAlpha = 0.22f)
                             .clickable(
                                 interactionSource = interactionSource,
                                 indication = null
                             ) {
-                                if (currentRoute != screen.route) {
-                                    navController.navigate(screen.route) {
-                                        popUpTo(navController.graph.findStartDestination().id) {
-                                            saveState = true
-                                        }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
+                                // Home always lands on a clean Home page, so the tab
+                                // the user left from can never win over the tile.
+                                if (currentTab != screen.route) {
+                                    navController.navigateToTab(screen.route)
                                 }
-                            }
-                            .focusable(interactionSource = interactionSource),
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Column(
@@ -139,27 +134,31 @@ fun GlassSidebarNavigation(
             val isSettingsSelected = currentRoute == AppScreens.Settings.route
             val settingsInteractionSource = remember { MutableInteractionSource() }
             val isSettingsFocused by settingsInteractionSource.collectIsFocusedAsState()
+            val settingsScale by animateFloatAsState(
+                targetValue = if (isSettingsFocused) 1.15f else 1.0f,
+                animationSpec = tween(150),
+                label = "sidebar_settings_scale"
+            )
             Box(
                 modifier = Modifier
+                    .tvFocusScale(settingsScale)
                     .size(54.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(
-                        if (isSettingsSelected) CCloudColors.GlassSurfaceElevated
-                        else if (isSettingsFocused) CCloudColors.GlassSurfaceHover
-                        else Color.Transparent
+                        if (isSettingsSelected) CCloudColors.GlassSurfaceElevated else Color.Transparent
                     )
-                    .border(
-                        width = if (isSettingsFocused) 2.dp else if (isSettingsSelected) 1.dp else 0.dp,
-                        color = if (isSettingsFocused) CCloudColors.GlassBorderFocus else CCloudColors.AccentRed,
-                        shape = RoundedCornerShape(14.dp)
-                    )
+                    .tvFocusFrame(isSettingsFocused, RoundedCornerShape(14.dp), washAlpha = 0.22f)
                     .clickable(
                         interactionSource = settingsInteractionSource,
                         indication = null
                     ) {
-                        navController.navigate(AppScreens.Settings.route)
-                    }
-                    .focusable(interactionSource = settingsInteractionSource),
+                        // Already here: a second push would only stack copies.
+                        if (currentRoute != AppScreens.Settings.route) {
+                            navController.navigate(AppScreens.Settings.route) {
+                                launchSingleTop = true
+                            }
+                        }
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(

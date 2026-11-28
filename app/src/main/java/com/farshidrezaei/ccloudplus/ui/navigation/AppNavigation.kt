@@ -3,12 +3,42 @@ package com.farshidrezaei.ccloudplus.ui.navigation
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
+import androidx.navigation.NavController
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
+import com.farshidrezaei.ccloudplus.data.model.MediaSection
 import com.farshidrezaei.ccloudplus.ui.screens.*
+
+/**
+ * Switches to one of the top-level tabs.
+ *
+ * Home is the exception: popping up to it without saving and without restoring
+ * guarantees a clean Home page. Restoring its saved back stack would put a
+ * detail page the user had opened from Home back on top, so pressing Home would
+ * look like it did nothing.
+ */
+fun NavController.navigateToTab(route: String) {
+    if (route == AppScreens.Home.route) {
+        navigate(route) {
+            popUpTo(graph.findStartDestination().id) {
+                inclusive = false
+                saveState = false
+            }
+            launchSingleTop = true
+            restoreState = false
+        }
+    } else {
+        navigate(route) {
+            popUpTo(graph.findStartDestination().id) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+}
 
 @Composable
 fun AppNavigation(
@@ -32,6 +62,26 @@ fun AppNavigation(
             SeriesScreen(navController = navController)
         }
 
+        composable(
+            route = AppScreens.MoviesSection.route,
+            arguments = listOf(navArgument("section") { type = NavType.StringType })
+        ) { backStackEntry ->
+            MoviesScreen(
+                navController = navController,
+                initialSection = MediaSection.fromRoute(backStackEntry.arguments?.getString("section"))
+            )
+        }
+
+        composable(
+            route = AppScreens.SeriesSection.route,
+            arguments = listOf(navArgument("section") { type = NavType.StringType })
+        ) { backStackEntry ->
+            SeriesScreen(
+                navController = navController,
+                initialSection = MediaSection.fromRoute(backStackEntry.arguments?.getString("section"))
+            )
+        }
+
         composable(AppScreens.Search.route) {
             SearchScreen(navController = navController)
         }
@@ -42,6 +92,10 @@ fun AppNavigation(
 
         composable(AppScreens.Downloads.route) {
             DownloadsScreen(navController = navController)
+        }
+
+        composable(AppScreens.Watched.route) {
+            WatchedScreen(navController = navController)
         }
 
         composable(AppScreens.Settings.route) {

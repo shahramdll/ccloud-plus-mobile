@@ -14,11 +14,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material3.*
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -29,6 +31,7 @@ import androidx.navigation.NavController
 import com.farshidrezaei.ccloudplus.core.theme.CCloudColors
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTheme
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTypography
+import com.farshidrezaei.ccloudplus.core.theme.TvDimens
 import com.farshidrezaei.ccloudplus.core.utils.DeviceUtils
 import com.farshidrezaei.ccloudplus.core.utils.StorageUtils
 import com.farshidrezaei.ccloudplus.data.model.FilterType
@@ -36,6 +39,10 @@ import com.farshidrezaei.ccloudplus.data.model.Poster
 import com.farshidrezaei.ccloudplus.data.model.toMovie
 import com.farshidrezaei.ccloudplus.ui.components.MediaActionSheet
 import com.farshidrezaei.ccloudplus.ui.components.MediaCard
+import com.farshidrezaei.ccloudplus.ui.components.RefreshableContent
+import com.farshidrezaei.ccloudplus.ui.components.RequestInitialTvFocus
+import com.farshidrezaei.ccloudplus.ui.components.TvButton
+import com.farshidrezaei.ccloudplus.ui.components.TvIconButton
 import com.farshidrezaei.ccloudplus.ui.navigation.AppScreens
 import com.farshidrezaei.ccloudplus.ui.viewmodel.CountryViewModel
 
@@ -64,8 +71,13 @@ fun CountryScreen(
     var selectedPosterForAction by remember { mutableStateOf<Poster?>(null) }
 
     val gridColumns = remember(isTv) {
-        if (isTv) GridCells.Fixed(6) else GridCells.Fixed(3)
+        if (isTv) GridCells.Fixed(TvDimens.GridColumns) else GridCells.Fixed(3)
     }
+
+    // Restores the poster that had focus when the user comes back from a detail page.
+    var focusedIndex by rememberSaveable { mutableIntStateOf(0) }
+    val cardFocusRequester = remember { FocusRequester() }
+    RequestInitialTvFocus(cardFocusRequester, enabled = isTv && posters.isNotEmpty())
 
     Box(
         modifier = Modifier
@@ -81,23 +93,28 @@ fun CountryScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(
+                        start = if (isTv) TvDimens.Overscan else 16.dp,
+                        end = if (isTv) TvDimens.Overscan else 16.dp,
+                        top = 12.dp,
+                        bottom = 12.dp
+                    ),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // Back Button
-                IconButton(
+                TvIconButton(
                     onClick = { navController?.popBackStack() },
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
                         .background(CCloudTheme.colors.surfaceElevated)
                         .border(1.dp, CCloudColors.GlassBorder, CircleShape)
-                ) {
+                ) { focused ->
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "بازگشت",
-                        tint = CCloudTheme.colors.textPrimary,
+                        tint = if (focused) CCloudColors.AccentRed else CCloudTheme.colors.textPrimary,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -111,18 +128,18 @@ fun CountryScreen(
 
                 // Filter button
                 Box {
-                    IconButton(
+                    TvIconButton(
                         onClick = { showFilterMenu = true },
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
                             .background(CCloudTheme.colors.surfaceElevated)
                             .border(1.dp, CCloudColors.GlassBorder, CircleShape)
-                    ) {
+                    ) { focused ->
                         Icon(
                             imageVector = Icons.Default.FilterList,
                             contentDescription = "فیلتر",
-                            tint = CCloudTheme.colors.textPrimary,
+                            tint = if (focused) CCloudColors.AccentRed else CCloudTheme.colors.textPrimary,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -203,7 +220,7 @@ fun CountryScreen(
                                 style = CCloudTypography.TitleMedium,
                                 color = CCloudTheme.colors.textPrimary
                             )
-                            Button(
+                            TvButton(
                                 onClick = { viewModel.refresh() },
                                 colors = ButtonDefaults.buttonColors(containerColor = CCloudColors.AccentRed),
                                 shape = RoundedCornerShape(10.dp)
@@ -214,7 +231,8 @@ fun CountryScreen(
                     }
                 }
                 else -> {
-                    PullToRefreshBox(
+                    RefreshableContent(
+                        isTv = isTv,
                         isRefreshing = isLoading,
                         onRefresh = { viewModel.refresh() },
                         modifier = Modifier.fillMaxSize()
@@ -222,9 +240,14 @@ fun CountryScreen(
                         LazyVerticalGrid(
                             columns = gridColumns,
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 96.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            contentPadding = PaddingValues(
+                                start = if (isTv) TvDimens.Overscan else 12.dp,
+                                end = if (isTv) TvDimens.Overscan else 12.dp,
+                                top = if (isTv) TvDimens.ContentGutter else 8.dp,
+                                bottom = if (isTv) TvDimens.ListBottomPadding else 96.dp
+                            ),
+                            horizontalArrangement = Arrangement.spacedBy(if (isTv) TvDimens.GridSpacing else 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (isTv) TvDimens.GridSpacing else 12.dp)
                         ) {
                             itemsIndexed(
                                 items = posters,
@@ -249,6 +272,14 @@ fun CountryScreen(
                                     },
                                     onLongClick = {
                                         selectedPosterForAction = poster
+                                    },
+                                    focusRequester = if (index == focusedIndex) cardFocusRequester else null,
+                                    modifier = if (isTv) {
+                                        Modifier.onFocusChanged {
+                                            if (it.isFocused) focusedIndex = index
+                                        }
+                                    } else {
+                                        Modifier
                                     }
                                 )
                             }

@@ -6,7 +6,8 @@ object AppConstants {
     const val APP_VERSION = "2.0.0"
     
     // Video player constants
-    const val MAX_VIDEO_CACHE_SIZE_BYTES = 500L * 1024 * 1024 // 500 MB
+    const val VIDEO_CACHE_DIR_NAME = "ccloud_video_cache"
+    const val BYTES_PER_MB = 1024L * 1024L
     const val AUTO_NEXT_COUNTDOWN_SECONDS = 15
     const val DEFAULT_BUFFER_MIN_MS = 15000
     const val DEFAULT_BUFFER_MAX_MS = 50000
@@ -23,6 +24,8 @@ object AppConstants {
     const val KEY_SUBTITLE_SETTINGS = "key_subtitle_settings"
     const val KEY_FONT_SETTINGS = "key_font_settings"
     const val KEY_THEME_MODE = "key_theme_mode"
+    /** Stream the disk cache currently belongs to; a new stream wipes it. */
+    const val KEY_CACHED_MEDIA = "key_cached_media"
     const val KEY_AUTO_NEXT_ENABLED = "key_auto_next_enabled"
     const val KEY_HARDWARE_ACCELERATION = "key_hardware_acceleration"
 }

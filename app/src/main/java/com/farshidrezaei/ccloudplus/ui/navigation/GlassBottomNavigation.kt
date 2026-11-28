@@ -24,7 +24,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.currentBackStackEntryAsState
 import com.farshidrezaei.ccloudplus.core.theme.CCloudColors
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTheme
@@ -37,6 +36,8 @@ fun GlassBottomNavigation(
 ) {
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
+    // A shelf page inside the Movies/Series tab must keep that tab marked.
+    val currentTab = AppScreens.tabRouteOf(currentRoute)
 
     Box(
         modifier = modifier
@@ -58,7 +59,7 @@ fun GlassBottomNavigation(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 AppScreens.navigationItems.forEach { screen ->
-                    val isSelected = currentRoute == screen.route
+                    val isSelected = currentTab == screen.route
                     val tint by animateColorAsState(
                         targetValue = if (isSelected) CCloudColors.AccentRed else CCloudColors.TextSecondary,
                         animationSpec = tween(200),
@@ -76,14 +77,8 @@ fun GlassBottomNavigation(
                                 interactionSource = interactionSource,
                                 indication = null
                             ) {
-                                if (currentRoute != screen.route) {
-                                    navController.navigate(screen.route) {
-                                        popUpTo(navController.graph.findStartDestination().id) {
-                                            saveState = (screen.route != AppScreens.Home.route)
-                                        }
-                                        launchSingleTop = true
-                                        restoreState = (screen.route != AppScreens.Home.route)
-                                    }
+                                if (currentTab != screen.route) {
+                                    navController.navigateToTab(screen.route)
                                 }
                             }
                             .padding(vertical = 4.dp)

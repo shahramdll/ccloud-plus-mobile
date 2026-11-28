@@ -4,16 +4,36 @@ import android.app.UiModeManager
 import android.content.Context
 import android.content.res.Configuration
 import android.content.res.Resources
+import android.provider.Settings
 import android.util.DisplayMetrics
 import android.view.WindowManager
+import com.farshidrezaei.ccloudplus.BuildConfig
 
 object DeviceUtils {
+    /** Debug-only switch that lets a phone or WSA render the TV layout. */
+    private const val FORCE_TV_SETTING = "ccloud_force_tv"
+
     /**
      * Check if the device is a TV
+     *
+     * Debug builds can be forced into the TV layout to preview it without a real
+     * television:
+     *   adb shell settings put global ccloud_force_tv 1
+     * and reverted with:
+     *   adb shell settings put global ccloud_force_tv 0
      */
     fun isTv(context: Context): Boolean {
         val uiModeManager = context.getSystemService(Context.UI_MODE_SERVICE) as UiModeManager
-        return uiModeManager.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+        if (uiModeManager.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION) return true
+        return BuildConfig.DEBUG && isTvForced(context)
+    }
+
+    private fun isTvForced(context: Context): Boolean {
+        return try {
+            Settings.Global.getInt(context.contentResolver, FORCE_TV_SETTING, 0) == 1
+        } catch (e: Exception) {
+            false
+        }
     }
     
     /**

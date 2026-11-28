@@ -1,9 +1,10 @@
 package com.farshidrezaei.ccloudplus.ui.viewmodel
 
+import com.farshidrezaei.ccloudplus.core.utils.isPlayable
 import com.farshidrezaei.ccloudplus.data.model.*
 import com.farshidrezaei.ccloudplus.data.repository.MovieRepository
 
-class MoviesViewModel : BaseMediaListViewModel<Movie>() {
+open class MoviesViewModel : BaseMediaListViewModel<Movie>() {
     private val repository by lazy { MovieRepository() }
 
     init {
@@ -11,7 +12,11 @@ class MoviesViewModel : BaseMediaListViewModel<Movie>() {
     }
 
     override val featuredItems: List<Movie>
-        get() = allItems.filter { it.cover.isNotBlank() || it.image.isNotBlank() }.take(6)
+        // The hero is the first thing on screen; an announcement entry (no
+        // playable source) must never take it, even though it carries a poster.
+        get() = allItems
+            .filter { it.isPlayable() && (it.cover.isNotBlank() || it.image.isNotBlank()) }
+            .take(6)
 
     val movies: List<Movie>
         get() = filteredItems.ifEmpty { allItems }

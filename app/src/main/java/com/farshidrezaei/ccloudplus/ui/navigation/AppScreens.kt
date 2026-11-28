@@ -5,19 +5,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.farshidrezaei.ccloudplus.R
+import com.farshidrezaei.ccloudplus.data.model.MediaSection
 
 sealed class AppScreens(
     val route: String,
     @StringRes val resourceId: Int,
     val icon: ImageVector? = null,
-    val showBottomBar: Boolean = true,
-    val showSidebar: Boolean = true
+    val showBottomBar: Boolean = true
 ) {
     data object Splash : AppScreens(
         route = "splash",
         resourceId = R.string.app_name,
-        showBottomBar = false,
-        showSidebar = false
+        showBottomBar = false
     )
 
     data object Home : AppScreens(
@@ -38,6 +37,24 @@ sealed class AppScreens(
         icon = Icons.Default.Tv
     )
 
+    /** Catalogue page opened from a Home shelf, starting on that shelf's filter. */
+    data object MoviesSection : AppScreens(
+        route = "movies_section/{section}",
+        resourceId = R.string.movies,
+        icon = Icons.Default.Movie
+    ) {
+        fun createRoute(section: MediaSection) = "movies_section/${section.route}"
+    }
+
+    /** Series counterpart of [MoviesSection]. */
+    data object SeriesSection : AppScreens(
+        route = "series_section/{section}",
+        resourceId = R.string.series,
+        icon = Icons.Default.Tv
+    ) {
+        fun createRoute(section: MediaSection) = "series_section/${section.route}"
+    }
+
     data object Search : AppScreens(
         route = "search",
         resourceId = R.string.search,
@@ -48,31 +65,34 @@ sealed class AppScreens(
         route = "favorites",
         resourceId = R.string.favorites,
         icon = Icons.Default.Favorite,
-        showBottomBar = true,
-        showSidebar = true
+        showBottomBar = true
     )
 
     data object Downloads : AppScreens(
         route = "downloads",
         resourceId = R.string.downloads,
         icon = Icons.Default.Download,
-        showBottomBar = false,
-        showSidebar = false
+        showBottomBar = false
+    )
+
+    /** Full watch history behind the arrow at the end of the Home row. */
+    data object Watched : AppScreens(
+        route = "watched",
+        resourceId = R.string.watched,
+        showBottomBar = false
     )
 
     data object Settings : AppScreens(
         route = "settings",
         resourceId = R.string.settings,
         icon = Icons.Default.Settings,
-        showBottomBar = false,
-        showSidebar = false
+        showBottomBar = false
     )
 
     data object SingleMovie : AppScreens(
         route = "single_movie/{movieId}",
         resourceId = R.string.movie_details,
-        showBottomBar = false,
-        showSidebar = false
+        showBottomBar = false
     ) {
         fun createRoute(movieId: Int) = "single_movie/$movieId"
     }
@@ -80,8 +100,7 @@ sealed class AppScreens(
     data object SingleSeries : AppScreens(
         route = "single_series/{seriesId}",
         resourceId = R.string.series_details,
-        showBottomBar = false,
-        showSidebar = false
+        showBottomBar = false
     ) {
         fun createRoute(seriesId: Int) = "single_series/$seriesId"
     }
@@ -89,8 +108,7 @@ sealed class AppScreens(
     data object Country : AppScreens(
         route = "country/{countryId}",
         resourceId = R.string.country,
-        showBottomBar = false,
-        showSidebar = false
+        showBottomBar = false
     ) {
         fun createRoute(countryId: Int) = "country/$countryId"
     }
@@ -98,8 +116,7 @@ sealed class AppScreens(
     data object About : AppScreens(
         route = "about",
         resourceId = R.string.about,
-        showBottomBar = false,
-        showSidebar = false
+        showBottomBar = false
     )
 
     companion object {
@@ -110,5 +127,17 @@ sealed class AppScreens(
             Search,
             Favorites
         )
+
+        /**
+         * Tab that owns [route]. Catalogue pages opened from a Home shelf are
+         * their own destinations, so the rail/bottom bar would otherwise lose
+         * the mark while the user is still inside the Movies or Series tab.
+         */
+        fun tabRouteOf(route: String?): String? = when {
+            route == null -> null
+            route.startsWith(MoviesSection.route.substringBefore('/')) -> Movies.route
+            route.startsWith(SeriesSection.route.substringBefore('/')) -> Series.route
+            else -> route
+        }
     }
 }

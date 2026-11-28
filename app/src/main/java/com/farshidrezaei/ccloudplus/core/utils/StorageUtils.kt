@@ -17,6 +17,9 @@ import java.util.Date
 
 object StorageUtils {
     private const val TAG = "StorageUtils"
+
+    private const val RECENT_SEARCHES_FILE = "recent_searches.json"
+    private const val RECENT_SEARCHES_LIMIT = 12
     
     // Favorites functions - using a single JSON file for all favorites
     fun saveFavorite(context: Context, favorite: FavoriteItem) {
@@ -666,6 +669,28 @@ object StorageUtils {
         }
     }
 
+    /**
+     * Position a title should resume from when the player is opened without an
+     * explicit `seek_to`.
+     *
+     * A movie resumes by id, because the viewer picked the same film even when
+     * the source or the quality changed. An episode only resumes when the
+     * stored entry belongs to that same episode: a series keeps one entry, so
+     * opening another episode would otherwise jump into the previous one.
+     */
+    fun findResumePosition(
+        context: Context,
+        mediaId: Int,
+        mediaType: String,
+        videoUrl: String?
+    ): Long {
+        if (mediaId <= 0) return 0L
+        val item = getContinueWatchingList(context)
+            .firstOrNull { it.id == mediaId && it.type == mediaType } ?: return 0L
+        if (mediaType == "series" && (videoUrl == null || item.videoUrl != videoUrl)) return 0L
+        return item.positionMs
+    }
+
     fun removeContinueWatching(context: Context, id: Int, type: String) {
         try {
             val items = getContinueWatchingList(context).toMutableList()
@@ -674,6 +699,69 @@ object StorageUtils {
             File(context.filesDir, "continue_watching.json").writeText(jsonString)
         } catch (e: Exception) {
             Log.e(TAG, "Error removing continue watching", e)
+        }
+    }
+
+    // Recent search history functions
+    /**
+     * Prepends the query to the history and returns the updated list: newest
+     * first, de-duplicated case-insensitively, capped at [RECENT_SEARCHES_LIMIT].
+     */
+    fun saveRecentSearch(context: Context, query: String): List<String> {
+        val cleaned = query.trim()
+        if (cleaned.isEmpty()) return loadRecentSearches(context)
+
+        return try {
+            val queries = loadRecentSearches(context)
+                .filterNot { it.equals(cleaned, ignoreCase = true) }
+                .toMutableList()
+            queries.add(0, cleaned)
+
+            val limited = queries.take(RECENT_SEARCHES_LIMIT)
+            File(context.filesDir, RECENT_SEARCHES_FILE).writeText(Json.encodeToString(limited))
+            limited
+        } catch (e: Exception) {
+            Log.e(TAG, "Error saving recent search", e)
+            loadRecentSearches(context)
+        }
+    }
+
+    fun removeRecentSearch(context: Context, query: String): List<String> {
+        return try {
+            val queries = loadRecentSearches(context)
+                .filterNot { it.equals(query.trim(), ignoreCase = true) }
+            File(context.filesDir, RECENT_SEARCHES_FILE).writeText(Json.encodeToString(queries))
+            queries
+        } catch (e: Exception) {
+            Log.e(TAG, "Error removing recent search", e)
+            emptyList()
+        }
+    }
+
+    fun clearRecentSearches(context: Context) {
+        try {
+            val file = File(context.filesDir, RECENT_SEARCHES_FILE)
+            if (file.exists()) {
+                file.delete()
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error clearing recent searches", e)
+        }
+    }
+
+    fun loadRecentSearches(context: Context): List<String> {
+        return try {
+            val file = File(context.filesDir, RECENT_SEARCHES_FILE)
+            if (file.exists()) {
+                Json.decodeFromString<List<String>>(file.readText())
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+            } else {
+                emptyList()
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error loading recent searches", e)
+            emptyList()
         }
     }
 }

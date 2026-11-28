@@ -109,14 +109,14 @@ fun MediaDetailHeader(
                     Text(
                         text = "$year",
                         style = CCloudTypography.LabelSmall,
-                        color = CCloudColors.TextSecondary
+                        color = CCloudColors.OnDarkSecondary
                     )
 
                     if (!duration.isNullOrBlank()) {
                         Text(
                             text = "•  $duration",
                             style = CCloudTypography.LabelSmall,
-                            color = CCloudColors.TextMuted
+                            color = CCloudColors.OnDarkSecondary
                         )
                     }
                 }
@@ -125,6 +125,8 @@ fun MediaDetailHeader(
                 Text(
                     text = title,
                     style = CCloudTypography.HeroTitle,
+                    // Same always-dark scrim as the hero carousel.
+                    color = CCloudColors.OnDarkPrimary,
                     maxLines = 2
                 )
 
@@ -133,7 +135,7 @@ fun MediaDetailHeader(
                     Text(
                         text = genres.joinToString(" • ") { it.title },
                         style = CCloudTypography.LabelSmall,
-                        color = CCloudColors.TextSecondary,
+                        color = CCloudColors.OnDarkSecondary,
                         maxLines = 1
                     )
                 }
@@ -163,7 +165,8 @@ fun MediaDetailHeader(
                             Icon(
                                 imageVector = Icons.Default.Favorite,
                                 contentDescription = null,
-                                tint = if (isFavorite) CCloudColors.AccentRed else Color.White,
+                                // The secondary button follows the palette.
+                                tint = if (isFavorite) CCloudColors.AccentRed else CCloudColors.TextPrimary,
                                 modifier = Modifier.size(16.dp)
                             )
                         },

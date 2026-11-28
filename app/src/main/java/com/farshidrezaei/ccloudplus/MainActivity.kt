@@ -6,9 +6,12 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -24,6 +27,7 @@ import com.farshidrezaei.ccloudplus.core.theme.CCloudColors
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTheme
 import com.farshidrezaei.ccloudplus.core.theme.ThemeManager
 import com.farshidrezaei.ccloudplus.core.utils.DeviceUtils
+import com.farshidrezaei.ccloudplus.ui.components.TvFocusIndication
 import com.farshidrezaei.ccloudplus.ui.navigation.AppNavigation
 import com.farshidrezaei.ccloudplus.ui.navigation.AppScreens
 import com.farshidrezaei.ccloudplus.ui.navigation.GlassBottomNavigation
@@ -80,16 +84,28 @@ fun MainApp() {
             currentRoute?.startsWith("single_movie") == true -> AppScreens.SingleMovie
             currentRoute?.startsWith("single_series") == true -> AppScreens.SingleSeries
             currentRoute?.startsWith("country") == true -> AppScreens.Country
+            currentRoute?.startsWith("movies_section") == true -> AppScreens.MoviesSection
+            currentRoute?.startsWith("series_section") == true -> AppScreens.SeriesSection
             currentRoute == "favorites" -> AppScreens.Favorites
             currentRoute == "about" -> AppScreens.About
             currentRoute == "downloads" -> AppScreens.Downloads
+            currentRoute == "watched" -> AppScreens.Watched
             currentRoute == "settings" -> AppScreens.Settings
             else -> AppScreens.navigationItems.find { it.route == currentRoute } ?: AppScreens.Home
         }
     }
 
     // Enforce 100% Native RTL Layout
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+    CompositionLocalProvider(
+        LocalLayoutDirection provides LayoutDirection.Rtl,
+        // Every plain clickable gets the same red ring on D-pad focus, so no
+        // control can be reached without the user seeing where the remote is.
+        LocalIndication provides TvFocusIndication,
+        // The TV shell is a bare Box instead of a Scaffold, so texts that rely on
+        // the inherited content color would fall back to black and disappear on
+        // the OLED background. Bind them to the scheme instead.
+        LocalContentColor provides MaterialTheme.colorScheme.onBackground
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -97,9 +113,10 @@ fun MainApp() {
         ) {
             if (isTv) {
                 Row(modifier = Modifier.fillMaxSize()) {
-                    if (currentScreen.showSidebar) {
-                        GlassSidebarNavigation(navController = navController)
-                    }
+                    // The rail stays on every screen. It is the only place the
+                    // remote can press Home, so hiding it on Settings or a
+                    // detail page left the user with repeated Back presses.
+                    GlassSidebarNavigation(navController = navController)
                     Box(
                         modifier = Modifier
                             .weight(1f)

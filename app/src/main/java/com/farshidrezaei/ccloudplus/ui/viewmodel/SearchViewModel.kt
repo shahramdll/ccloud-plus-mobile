@@ -1,5 +1,6 @@
 package com.farshidrezaei.ccloudplus.ui.viewmodel
 
+import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -10,6 +11,7 @@ import com.farshidrezaei.ccloudplus.data.model.Poster
 import com.farshidrezaei.ccloudplus.data.repository.CountryRepository
 import com.farshidrezaei.ccloudplus.data.repository.SearchRepository
 import com.farshidrezaei.ccloudplus.core.utils.LanguageUtils
+import com.farshidrezaei.ccloudplus.core.utils.StorageUtils
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -39,6 +41,10 @@ class SearchViewModel : ViewModel() {
     // New state to track if a search has been performed
     var hasSearched by mutableStateOf(false)
         private set
+
+    // Newest first; restored from disk by the screen through [loadRecentSearches]
+    var recentSearches by mutableStateOf<List<String>>(emptyList())
+        private set
     
     private var searchJob: Job? = null
     
@@ -61,6 +67,30 @@ class SearchViewModel : ViewModel() {
             hasSearched = true
             search(searchQuery)
         }
+    }
+
+    /**
+     * A search the viewer asked for: it also lands in the history file. Kept
+     * separate from [triggerSearch] so retries do not rewrite the history.
+     */
+    fun submitSearch(context: Context) {
+        if (searchQuery.isNotEmpty()) {
+            recentSearches = StorageUtils.saveRecentSearch(context, searchQuery)
+        }
+        triggerSearch()
+    }
+
+    fun loadRecentSearches(context: Context) {
+        recentSearches = StorageUtils.loadRecentSearches(context)
+    }
+
+    fun removeRecentSearch(context: Context, query: String) {
+        recentSearches = StorageUtils.removeRecentSearch(context, query)
+    }
+
+    fun clearRecentSearches(context: Context) {
+        StorageUtils.clearRecentSearches(context)
+        recentSearches = emptyList()
     }
     
     private fun search(query: String) {
