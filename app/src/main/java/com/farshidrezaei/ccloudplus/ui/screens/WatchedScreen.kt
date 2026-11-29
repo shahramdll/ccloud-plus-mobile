@@ -16,8 +16,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
@@ -51,9 +53,11 @@ import com.farshidrezaei.ccloudplus.core.utils.StorageUtils
 import com.farshidrezaei.ccloudplus.core.utils.TextUtils
 import com.farshidrezaei.ccloudplus.data.model.ContinueWatchingItem
 import com.farshidrezaei.ccloudplus.player.VideoPlayerActivity
+import com.farshidrezaei.ccloudplus.ui.components.RemoveBadge
 import com.farshidrezaei.ccloudplus.ui.components.RequestInitialTvFocus
 import com.farshidrezaei.ccloudplus.ui.components.TvButton
 import com.farshidrezaei.ccloudplus.ui.components.TvIconButton
+import com.farshidrezaei.ccloudplus.ui.components.TvTextButton
 import com.farshidrezaei.ccloudplus.ui.components.tvFocusScale
 import com.farshidrezaei.ccloudplus.ui.navigation.AppScreens
 import com.farshidrezaei.ccloudplus.ui.navigation.navigateToTab
@@ -105,7 +109,10 @@ fun WatchedScreen(navController: NavController) {
                 .padding(
                     start = if (isTv) TvDimens.Overscan else 16.dp,
                     end = if (isTv) TvDimens.Overscan else 16.dp,
-                    top = 12.dp,
+                    // The header sits a little lower than the other screens so
+                    // it clears the status bar on a phone and the overscan band
+                    // of a television.
+                    top = if (isTv) TvDimens.Overscan else 28.dp,
                     bottom = if (isTv) TvDimens.ListBottomPadding else 96.dp
                 )
         ) {
@@ -143,6 +150,79 @@ fun WatchedScreen(navController: NavController) {
                         style = CCloudTypography.LabelSmall,
                         color = CCloudColors.TextMuted
                     )
+                }
+
+                // Bulk cleanup sits at the far end of the header, one D-pad step
+                // away from the back button, so the remote never lands on it by
+                // accident while leaving the page.
+                Spacer(modifier = Modifier.weight(1f))
+
+                if (items.isNotEmpty()) {
+                    var showClearConfirm by remember { mutableStateOf(false) }
+
+                    TvIconButton(
+                        onClick = { showClearConfirm = true },
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(CCloudColors.GlassSurface)
+                    ) { focused ->
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = "حذف همه مشاهده‌شده‌ها",
+                            tint = if (focused) CCloudColors.AccentRed else CCloudColors.TextSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    if (showClearConfirm) {
+                        // An unfocused panel swallows the first OK press, like
+                        // every other dialog of the app that the remote opens.
+                        val confirmFocus = remember { FocusRequester() }
+                        RequestInitialTvFocus(confirmFocus)
+
+                        AlertDialog(
+                            onDismissRequest = { showClearConfirm = false },
+                            containerColor = CCloudColors.OnDarkSurface,
+                            title = {
+                                Text(
+                                    text = "حذف همه مشاهده‌شده‌ها",
+                                    style = CCloudTypography.TitleSmall,
+                                    color = CCloudColors.OnDarkPrimary
+                                )
+                            },
+                            text = {
+                                Text(
+                                    // The resume positions live in the same
+                                    // file, so the warning names them too.
+                                    text = "آیا مطمئن هستید؟ با این کار تاریخچه تماشا و محل توقف همه فیلم‌ها و قسمت‌ها پاک می‌شود.",
+                                    style = CCloudTypography.BodyMedium,
+                                    color = CCloudColors.OnDarkSecondary
+                                )
+                            },
+                            confirmButton = {
+                                TvButton(
+                                    onClick = {
+                                        StorageUtils.clearContinueWatching(context)
+                                        items = emptyList()
+                                        focusedIndex = 0
+                                        showClearConfirm = false
+                                    },
+                                    modifier = Modifier.focusRequester(confirmFocus),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = CCloudColors.AccentRed
+                                    )
+                                ) {
+                                    Text("بله، پاک کن", color = Color.White)
+                                }
+                            },
+                            dismissButton = {
+                                TvTextButton(onClick = { showClearConfirm = false }) {
+                                    Text("انصراف", color = CCloudColors.OnDarkSecondary)
+                                }
+                            }
+                        )
+                    }
                 }
             }
 
@@ -206,6 +286,14 @@ fun WatchedScreen(navController: NavController) {
                             item = item,
                             isTv = isTv,
                             onClick = { startWatching(context, item) },
+                            onRemove = {
+                                StorageUtils.removeContinueWatching(context, item.id, item.type)
+                                items = StorageUtils.getContinueWatchingList(context)
+                                // The card that was focused may be the one that
+                                // just left, so the remote keeps a valid target.
+                                focusedIndex =
+                                    focusedIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+                            },
                             focusRequester = if (index == focusedIndex) firstItemRequester else null,
                             modifier = if (isTv) {
                                 Modifier.onFocusChanged {
@@ -243,6 +331,7 @@ private fun WatchedCard(
     item: ContinueWatchingItem,
     isTv: Boolean,
     onClick: () -> Unit,
+    onRemove: () -> Unit,
     modifier: Modifier = Modifier,
     focusRequester: FocusRequester? = null
 ) {
@@ -263,6 +352,16 @@ private fun WatchedCard(
     val titlePlateHeight = with(LocalDensity.current) {
         (titleStyle.lineHeight * 2).toDp()
     } + 10.dp
+
+    // A series keeps the show on the first line and the episode on the second,
+    // so a history full of episodes still reads as a list of shows. The split
+    // lives on the model, so home and this page never drift apart.
+    val cardLines = remember(item.title, item.type) { item.cardLines }
+    val episodeStyle = if (isTv) {
+        CCloudTypography.LabelSmall.copy(fontSize = TvDimens.CardMetaSize)
+    } else {
+        CCloudTypography.LabelSmall
+    }
 
     Column(
         modifier = modifier
@@ -302,7 +401,7 @@ private fun WatchedCard(
                 ) {
                     AsyncImage(
                         model = item.poster,
-                        contentDescription = item.title,
+                        contentDescription = item.cardTitle,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -343,6 +442,16 @@ private fun WatchedCard(
                                 .background(CCloudColors.AccentRed)
                         )
                     }
+
+                    // A press resumes the title, so the corner button is the
+                    // only way to take it out of the history.
+                    RemoveBadge(
+                        contentDescription = "حذف ${item.cardTitle} از مشاهده‌شده‌ها",
+                        onRemove = onRemove,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                    )
                 }
 
                 Box(
@@ -358,14 +467,37 @@ private fun WatchedCard(
                         .padding(horizontal = 6.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = item.title,
-                        style = titleStyle,
-                        color = CCloudColors.TextPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextUtils.alignFor(item.title)
-                    )
+                    if (cardLines != null) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                text = cardLines.first,
+                                style = titleStyle,
+                                color = CCloudColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextUtils.alignFor(cardLines.first),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text(
+                                text = cardLines.second,
+                                style = episodeStyle,
+                                color = CCloudColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextUtils.alignFor(cardLines.second),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = item.cardTitle,
+                            style = titleStyle,
+                            color = CCloudColors.TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextUtils.alignFor(item.cardTitle)
+                        )
+                    }
                 }
 
                 Text(

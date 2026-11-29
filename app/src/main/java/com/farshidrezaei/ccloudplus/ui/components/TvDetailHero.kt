@@ -22,8 +22,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -79,9 +77,7 @@ fun TvDetailHero(
     country: String,
     synopsis: String,
     aboutTitle: String,
-    isFavorite: Boolean,
     onBackClick: () -> Unit,
-    onToggleFavorite: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val pageColor = CCloudTheme.colors.background
@@ -129,7 +125,8 @@ fun TvDetailHero(
                 )
         )
 
-        // Back, brand and favourite stay on the top bar of the hero.
+        // Back and the brand stay on the top bar of the hero; the favourite
+        // moved down to the action row, where the remote can reach it.
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -165,15 +162,6 @@ fun TvDetailHero(
                         letterSpacing = 1.sp
                     ),
                     color = Color.White
-                )
-            }
-
-            HeroIconButton(onClick = onToggleFavorite) {
-                Icon(
-                    imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                    contentDescription = "نشان کردن",
-                    tint = if (isFavorite) CCloudColors.AccentRed else Color.White,
-                    modifier = Modifier.size(22.dp)
                 )
             }
         }

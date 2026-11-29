@@ -55,6 +55,7 @@ import com.farshidrezaei.ccloudplus.data.model.Series
 import com.farshidrezaei.ccloudplus.data.model.Source
 import com.farshidrezaei.ccloudplus.data.model.toFavoriteItem
 import com.farshidrezaei.ccloudplus.player.VideoPlayerActivity
+import com.farshidrezaei.ccloudplus.ui.components.KeepInitialTvFocus
 import com.farshidrezaei.ccloudplus.ui.components.RequestInitialTvFocus
 import com.farshidrezaei.ccloudplus.ui.components.TvDetailAction
 import com.farshidrezaei.ccloudplus.ui.components.TvDetailActions
@@ -976,7 +977,25 @@ private fun TvSeriesDetailContent(
     val firstSource = firstEpisode?.sources?.firstOrNull()
 
     val playFocus = remember { FocusRequester() }
+    // The navigation hand-over can clear a focus that was granted a moment
+    // earlier, so the play button takes its cursor back during the first second.
+    val playFocused = remember { mutableStateOf(false) }
     RequestInitialTvFocus(playFocus)
+    KeepInitialTvFocus(playFocus, playFocused)
+
+    // The button row carries the favourite now, so the toggle and its toast
+    // live here instead of on the hero's top bar.
+    val toggleFavorite: () -> Unit = {
+        if (isFavorite) {
+            StorageUtils.removeFavorite(context, series.id, "series")
+            isFavorite = false
+            Toast.makeText(context, "از نشان‌شده‌ها حذف شد", Toast.LENGTH_SHORT).show()
+        } else {
+            StorageUtils.saveFavorite(context, series.toFavoriteItem())
+            isFavorite = true
+            Toast.makeText(context, "به نشان‌شده‌ها افزوده شد", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -999,25 +1018,20 @@ private fun TvSeriesDetailContent(
             country = country,
             synopsis = synopsis,
             aboutTitle = SeriesDetailTab.ABOUT.title,
-            isFavorite = isFavorite,
-            onBackClick = onBackClick,
-            onToggleFavorite = {
-                if (isFavorite) {
-                    StorageUtils.removeFavorite(context, series.id, "series")
-                    isFavorite = false
-                    Toast.makeText(context, "از نشان‌شده‌ها حذف شد", Toast.LENGTH_SHORT).show()
-                } else {
-                    StorageUtils.saveFavorite(context, series.toFavoriteItem())
-                    isFavorite = true
-                    Toast.makeText(context, "به نشان‌شده‌ها اضافه شد", Toast.LENGTH_SHORT).show()
-                }
-            }
+            onBackClick = onBackClick
         )
 
         Spacer(modifier = Modifier.height(20.dp))
 
         TvDetailActions(
             actions = listOf(
+                // The favourite opens the row so the eye meets it before play,
+                // while the remote still lands on play — the primary action. It is
+                // icon-only, so the state reads from the heart itself.
+                TvDetailAction(
+                    icon = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                    onClick = toggleFavorite
+                ),
                 TvDetailAction(
                     label = if (seasons.isNotEmpty()) "تماشای ${seasons.first().title}" else "تماشای سریال",
                     icon = Icons.Default.PlayArrow,
@@ -1031,6 +1045,7 @@ private fun TvSeriesDetailContent(
                 }
             ),
             focusRequester = playFocus,
+            onPrimaryFocusChanged = { playFocused.value = it },
             modifier = Modifier.padding(horizontal = 32.dp)
         )
 

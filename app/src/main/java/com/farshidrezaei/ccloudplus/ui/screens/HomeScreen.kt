@@ -63,6 +63,7 @@ import com.farshidrezaei.ccloudplus.ui.components.FeaturedHeroCarousel
 import com.farshidrezaei.ccloudplus.ui.components.GlassBox
 import com.farshidrezaei.ccloudplus.ui.components.RefreshableContent
 import com.farshidrezaei.ccloudplus.ui.components.RequestInitialTvFocus
+import com.farshidrezaei.ccloudplus.ui.components.RemoveBadge
 import com.farshidrezaei.ccloudplus.ui.components.tvFocusFrame
 import com.farshidrezaei.ccloudplus.ui.components.tvFocusScale
 import com.farshidrezaei.ccloudplus.ui.navigation.AppScreens
@@ -564,7 +565,8 @@ private fun ContinueWatchingSection(
             items(items.take(CONTINUE_WATCHING_HOME_LIMIT)) { item ->
                 ContinueWatchingCard(
                     item = item,
-                    onClick = { onItemClick(item) }
+                    onClick = { onItemClick(item) },
+                    onRemove = { onRemove(item) }
                 )
             }
 
@@ -671,6 +673,7 @@ private fun ContinueWatchingSeeAllCard(
 private fun ContinueWatchingCard(
     item: ContinueWatchingItem,
     onClick: () -> Unit,
+    onRemove: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -682,11 +685,14 @@ private fun ContinueWatchingCard(
     )
 
     // Two title lines are reserved so the cards of a row line up; a shorter
-    // title stays centred in its plate.
+    // title stays centred in its plate. A series fills both lines — the show on
+    // the first, the episode on the second — while a film keeps one label.
     val titleStyle = CCloudTypography.BodySmall.copy(fontWeight = FontWeight.Medium)
+    val episodeStyle = CCloudTypography.LabelSmall
     val titlePlateHeight = with(LocalDensity.current) {
         (titleStyle.lineHeight * 2).toDp()
     } + 8.dp
+    val cardLines = remember(item.title, item.type) { item.cardLines }
 
     Column(
         modifier = modifier
@@ -720,7 +726,7 @@ private fun ContinueWatchingCard(
                 ) {
                     AsyncImage(
                         model = item.poster,
-                        contentDescription = item.title,
+                        contentDescription = item.cardTitle,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -764,6 +770,14 @@ private fun ContinueWatchingCard(
                                 .background(CCloudColors.AccentRed)
                         )
                     }
+
+                    RemoveBadge(
+                        contentDescription = "حذف ${item.cardTitle} از ادامه تماشا",
+                        onRemove = onRemove,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                    )
                 }
 
                 Box(
@@ -776,15 +790,38 @@ private fun ContinueWatchingCard(
                         .padding(horizontal = 5.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = item.title,
-                        style = titleStyle,
-                        color = CCloudColors.TextPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        // Latin titles read away from the artwork when flush right.
-                        textAlign = TextUtils.alignFor(item.title)
-                    )
+                    if (cardLines != null) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                text = cardLines.first,
+                                style = titleStyle,
+                                color = CCloudColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextUtils.alignFor(cardLines.first),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text(
+                                text = cardLines.second,
+                                style = episodeStyle,
+                                color = CCloudColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextUtils.alignFor(cardLines.second),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = item.cardTitle,
+                            style = titleStyle,
+                            color = CCloudColors.TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            // Latin titles read away from the artwork when flush right.
+                            textAlign = TextUtils.alignFor(item.cardTitle)
+                        )
+                    }
                 }
             }
         }

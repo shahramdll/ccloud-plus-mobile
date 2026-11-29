@@ -9,6 +9,7 @@ import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -67,6 +68,31 @@ fun RequestInitialTvFocus(
             // the screen has data to show.
             if (runCatching { focusRequester.requestFocus() }.isSuccess) return@LaunchedEffect
             delay(100)
+        }
+    }
+}
+
+/**
+ * Holds a just-opened page's cursor on its primary action.
+ *
+ * [RequestInitialTvFocus] lands on the button the page is there for, but the
+ * navigation hand-over can clear focus right after it was granted and leave the
+ * page without a ring. For the first second the request is repeated while that
+ * button does not own the cursor; once it holds it, the viewer is in charge.
+ */
+@Composable
+fun KeepInitialTvFocus(
+    focusRequester: FocusRequester,
+    primaryFocused: State<Boolean>,
+    enabled: Boolean = true,
+    attempts: Int = 6,
+    intervalMs: Long = 250L
+) {
+    if (!enabled) return
+    LaunchedEffect(focusRequester) {
+        repeat(attempts) {
+            delay(intervalMs)
+            if (!primaryFocused.value) runCatching { focusRequester.requestFocus() }
         }
     }
 }

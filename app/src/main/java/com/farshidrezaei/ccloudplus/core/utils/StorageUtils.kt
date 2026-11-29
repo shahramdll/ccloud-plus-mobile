@@ -21,6 +21,11 @@ object StorageUtils {
     private const val RECENT_SEARCHES_FILE = "recent_searches.json"
     private const val RECENT_SEARCHES_LIMIT = 12
     private const val TV_MODE_FILE = "tv_mode_override.json"
+
+    // Caption style files written by an older build can carry fields that no
+    // longer exist (the sync offset became a per-film value); they must still
+    // load instead of falling back to the defaults.
+    private val subtitleJson = Json { ignoreUnknownKeys = true }
     
     // Favorites functions - using a single JSON file for all favorites
     fun saveFavorite(context: Context, favorite: FavoriteItem) {
@@ -425,7 +430,7 @@ object StorageUtils {
     // Subtitle settings functions
     fun saveSubtitleSettings(context: Context, settings: SubtitleSettings) {
         try {
-            val jsonString = Json.encodeToString(settings)
+            val jsonString = subtitleJson.encodeToString(settings)
             val file = File(context.filesDir, "subtitle_settings.json")
             file.writeText(jsonString)
             Log.d(TAG, "Subtitle settings saved to file")
@@ -439,7 +444,7 @@ object StorageUtils {
             val file = File(context.filesDir, "subtitle_settings.json")
             if (file.exists()) {
                 val jsonString = file.readText()
-                Json.decodeFromString<SubtitleSettings>(jsonString)
+                subtitleJson.decodeFromString<SubtitleSettings>(jsonString)
             } else {
                 SubtitleSettings.getDefaultSettings(context)
             }
@@ -700,6 +705,22 @@ object StorageUtils {
             File(context.filesDir, "continue_watching.json").writeText(jsonString)
         } catch (e: Exception) {
             Log.e(TAG, "Error removing continue watching", e)
+        }
+    }
+
+    /**
+     * Empties the whole watch history. Resume positions live in the same file,
+     * so a cleared history also stops a title from opening where it was left.
+     */
+    fun clearContinueWatching(context: Context) {
+        try {
+            val file = File(context.filesDir, "continue_watching.json")
+            if (file.exists()) {
+                file.delete()
+            }
+            Log.d(TAG, "Continue watching cleared")
+        } catch (e: Exception) {
+            Log.e(TAG, "Error clearing continue watching", e)
         }
     }
 

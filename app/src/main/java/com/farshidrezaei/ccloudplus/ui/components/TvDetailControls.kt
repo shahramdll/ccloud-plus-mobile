@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -45,9 +46,15 @@ import com.farshidrezaei.ccloudplus.core.theme.CCloudTypography
 import com.farshidrezaei.ccloudplus.core.utils.TextUtils
 import com.farshidrezaei.ccloudplus.data.model.Episode
 
-/** One action of the TV detail page. */
+/**
+ * One action of the TV detail page.
+ *
+ * A blank [label] makes it an icon-only button, which is what a toggle like the
+ * favourite wants: the heart already says what it does, and the row keeps its
+ * width for the actions that carry text.
+ */
 data class TvDetailAction(
-    val label: String,
+    val label: String = "",
     val icon: ImageVector,
     val isPrimary: Boolean = false,
     val onClick: () -> Unit
@@ -64,8 +71,13 @@ data class TvDetailAction(
 fun TvDetailActions(
     actions: List<TvDetailAction>,
     modifier: Modifier = Modifier,
-    focusRequester: FocusRequester? = null
+    focusRequester: FocusRequester? = null,
+    onPrimaryFocusChanged: ((Boolean) -> Unit)? = null
 ) {
+    // The row can open with a secondary action (the favourite), but the remote
+    // still lands on the primary one: that is the button the page is there for.
+    val focusIndex = actions.indexOfFirst { it.isPrimary }.takeIf { it >= 0 } ?: 0
+
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -76,9 +88,7 @@ fun TvDetailActions(
                 text = action.label,
                 onClick = action.onClick,
                 isPrimary = action.isPrimary,
-                // The remote lands on the first action, which is the one the
-                // page is there for.
-                focusRequester = if (index == 0) focusRequester else null,
+                focusRequester = if (index == focusIndex) focusRequester else null,
                 leadingIcon = {
                     Icon(
                         imageVector = action.icon,
@@ -89,7 +99,18 @@ fun TvDetailActions(
                 },
                 modifier = Modifier
                     .height(50.dp)
-                    .widthIn(min = if (action.isPrimary) 220.dp else 168.dp)
+                    .widthIn(
+                        min = when {
+                            action.isPrimary -> 220.dp
+                            action.label.isBlank() -> 56.dp
+                            else -> 168.dp
+                        }
+                    )
+                    .then(
+                        if (index == focusIndex && onPrimaryFocusChanged != null) {
+                            Modifier.onFocusChanged { onPrimaryFocusChanged(it.isFocused) }
+                        } else Modifier
+                    )
             )
         }
     }

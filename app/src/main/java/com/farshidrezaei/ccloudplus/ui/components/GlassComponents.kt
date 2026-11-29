@@ -176,14 +176,18 @@ fun GlassButton(
         ) {
             CompositionLocalProvider(LocalContentColor provides contentColor) {
                 leadingIcon?.invoke()
-                if (leadingIcon != null) {
+                // An icon-only button (blank text) keeps the icon centred instead
+                // of leaving the gap the label would have taken.
+                if (leadingIcon != null && text.isNotBlank()) {
                     androidx.compose.foundation.layout.Spacer(modifier = Modifier.padding(horizontal = 4.dp))
                 }
-                androidx.compose.material3.Text(
-                    text = text,
-                    style = com.farshidrezaei.ccloudplus.core.theme.CCloudTypography.ButtonText,
-                    color = contentColor
-                )
+                if (text.isNotBlank()) {
+                    androidx.compose.material3.Text(
+                        text = text,
+                        style = com.farshidrezaei.ccloudplus.core.theme.CCloudTypography.ButtonText,
+                        color = contentColor
+                    )
+                }
             }
         }
     }

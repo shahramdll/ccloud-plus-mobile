@@ -353,7 +353,7 @@ fun SettingsScreen(
 
                         Divider(color = CCloudColors.GlassBorder, thickness = 1.dp)
 
-                        // Seek duration toggle (10s vs 15s vs 30s). The three
+                        // Seek duration chips (3s / 5s / 10s / 15s / 30s). The
                         // options share the full row width: a narrow pill parked at
                         // the row's edge sat just outside the focus rectangle of the
                         // row above and the remote walked straight past it.
@@ -378,7 +378,7 @@ fun SettingsScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                listOf(10, 15, 30).forEach { sec ->
+                                VideoPlayerSettings.SEEK_TIME_OPTIONS_SECONDS.forEach { sec ->
                                     SettingsChip(
                                         label = "$sec s",
                                         selected = videoSettings.seekTimeSeconds == sec,

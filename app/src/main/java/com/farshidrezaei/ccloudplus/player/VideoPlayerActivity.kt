@@ -9,8 +9,6 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.GestureDetector
@@ -98,12 +96,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
-import androidx.media3.common.Tracks
 import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionOverride
-import androidx.media3.common.C
+import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -138,10 +136,6 @@ fun PlayerView.setSubtitleTextSize(spSize: Float) {
     subtitleView?.setFixedTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, pixels)
 }
 
-// Orange of the permanent progress hairline: warm enough to read against a
-// bright frame, and it never competes with the red of the focused control.
-private val PlayerProgressOrange = Color(0xFFFF7A00)
-
 // Extension function to move the captions away from the bottom edge
 fun PlayerView.setSubtitlePosition(bottomPaddingPercent: Int) {
     // The fraction is of the view height, so one setting behaves the same on a
@@ -174,6 +168,9 @@ class VideoPlayerActivity : ComponentActivity() {
         const val EXTRA_SEASON_ID = "season_id"
         const val EXTRA_EPISODE_ID = "episode_id"
         const val REQUEST_WRITE_SETTINGS = 1001
+
+        /** How far the remote jumps while the bottom time bar holds it. */
+        const val SEEK_BAR_JUMP_MS = 3 * 60 * 1000L
         
         fun start(context: Context, videoUrl: String) {
             val intent = Intent(context, VideoPlayerActivity::class.java).apply {
@@ -215,7 +212,13 @@ class VideoPlayerActivity : ComponentActivity() {
      * Step of the remote's fast-forward and rewind keys, read once in onCreate
      * because the key handler runs on the UI thread for every repeat.
      */
-    private var seekStepMs = 10_000L
+    private var seekStepMs = VideoPlayerSettings.DEFAULT.seekTimeSeconds * 1000L
+
+    /** Mirrors the seek bar's focus: while it holds the remote its keys take over. */
+    private var seekBarFocused = false
+
+    /** Bumped on every remote press, so the overlay's fade counts from the last one. */
+    private var interactionSignal by mutableIntStateOf(0)
     
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -276,7 +279,9 @@ class VideoPlayerActivity : ComponentActivity() {
                         episodeId = episodeId,
                         onBack = this::finish,
                         onControlsVisibilityChanged = { controlsVisible = it },
+                        onSeekBarFocusChanged = { seekBarFocused = it },
                         showControlsSignal = showControlsSignal,
+                        interactionSignal = interactionSignal,
                     ) { player ->
                         exoPlayer = player
                         playerInitialized = true
@@ -288,6 +293,44 @@ class VideoPlayerActivity : ComponentActivity() {
         }
     }
     
+    /**
+     * The bottom time bar owns the side keys while the remote rests on it: a
+     * press jumps three minutes instead of nudging the slider by a pixel, and
+     * Compose never sees the key, so focus cannot drift off the bar.
+     */
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.action == android.view.KeyEvent.ACTION_DOWN && controlsVisible) {
+            // Every press restarts the fade, so the overlay never disappears
+            // from under a viewer who is still walking through it.
+            interactionSignal++
+            if (seekBarFocused) {
+                when (event.keyCode) {
+                    android.view.KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        seekBy(-SEEK_BAR_JUMP_MS)
+                        return true
+                    }
+                    android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        seekBy(SEEK_BAR_JUMP_MS)
+                        return true
+                    }
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    /** Moves the film by [deltaMs], never past either end. */
+    private fun seekBy(deltaMs: Long) {
+        val player = exoPlayer ?: return
+        try {
+            val target = (player.currentPosition + deltaMs).coerceAtLeast(0L)
+            val duration = player.duration
+            player.seekTo(if (duration > 0L) target.coerceAtMost(duration) else target)
+        } catch (e: Exception) {
+            // A seek that cannot be applied must not break key handling.
+        }
+    }
+
     // Handle TV remote control key events
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
         try {
@@ -328,14 +371,26 @@ class VideoPlayerActivity : ComponentActivity() {
                 // and would stop the user from ever leaving "play".
                 if (controlsVisible) return super.onKeyDown(keyCode, event)
 
-                // Overlay hidden: the first press brings it back, the way every
-                // other 10-foot player behaves.
+                // Overlay hidden: the side keys scrub the film silently, the way
+                // a dedicated player does. Nothing is drawn on top of the
+                // picture: the viewer asked for a different moment, not for a
+                // badge over the one he is watching.
+                when (keyCode) {
+                    android.view.KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        seekBy(-seekStepMs)
+                        return true
+                    }
+                    android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        seekBy(seekStepMs)
+                        return true
+                    }
+                }
+
+                // Any other press brings the overlay back.
                 when (keyCode) {
                     android.view.KeyEvent.KEYCODE_DPAD_CENTER,
                     android.view.KeyEvent.KEYCODE_DPAD_UP,
-                    android.view.KeyEvent.KEYCODE_DPAD_DOWN,
-                    android.view.KeyEvent.KEYCODE_DPAD_LEFT,
-                    android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
                         showControlsSignal++
                         return true
                     }
@@ -453,7 +508,9 @@ fun VideoPlayerScreen(
     episodeId: Int?,
     onBack: () -> Unit,
     onControlsVisibilityChanged: (Boolean) -> Unit = {},
+    onSeekBarFocusChanged: (Boolean) -> Unit = {},
     showControlsSignal: Int = 0,
+    interactionSignal: Int = 0,
     onPlayerReady: (ExoPlayer) -> Unit
 ) {
     val context = LocalContext.current
@@ -470,6 +527,11 @@ fun VideoPlayerScreen(
     /** The seek bar takes the remote too, so it needs a focus cue of its own. */
     val seekInteractionSource = remember { MutableInteractionSource() }
     val seekBarFocused by seekInteractionSource.collectIsFocusedAsState()
+
+    // The activity takes the side keys over while the bar holds the remote.
+    LaunchedEffect(seekBarFocused) {
+        onSeekBarFocusChanged(seekBarFocused)
+    }
     var playerError by remember { mutableStateOf<String?>(null) }
     var isRetrying by remember { mutableStateOf(false) }
     var showForwardIndicator by remember { mutableStateOf(false) }
@@ -589,6 +651,34 @@ fun VideoPlayerScreen(
         }
     }
     
+    // Caption sync belongs to the film in front of the viewer, not to the app:
+    // every video opens aligned and the value dies with the screen.
+    var subtitleSyncMs by remember(exoPlayer) { mutableStateOf(0L) }
+    var parsedSyncMs by remember(exoPlayer) { mutableStateOf(0L) }
+
+    LaunchedEffect(exoPlayer, subtitleSyncMs) {
+        // Both directions are shifted where the track is parsed. Delaying the
+        // cues on the listener side instead needs a wrapped player, and a
+        // wrapper around PlayerView loses the video surface: sound but no picture.
+        SubtitleSync.offsetMs = subtitleSyncMs
+        if (SubtitleSync.offsetMs == parsedSyncMs) return@LaunchedEffect
+        // Stepping happens in bursts: re-reading the track on every press would
+        // hiccup, so the refresh waits for the remote to settle.
+        delay(SUBTITLE_SYNC_REFRESH_DELAY_MS)
+        parsedSyncMs = SubtitleSync.offsetMs
+        try {
+            exoPlayer?.let { player ->
+                if (player.playbackState == Player.STATE_IDLE) return@let
+                // A seek to the very same position can be dropped as redundant,
+                // while a single millisecond back forces the track to be read
+                // again with the new offset and is invisible to the viewer.
+                player.seekTo((player.currentPosition - 1L).coerceAtLeast(0L))
+            }
+        } catch (e: Exception) {
+            // A failed refresh keeps the old timing on screen; the next press retries.
+        }
+    }
+    
     // Listen to track changes
     val trackListener = remember(exoPlayer) {
         object : Player.Listener {
@@ -633,6 +723,9 @@ fun VideoPlayerScreen(
                         )
                     }
                 }
+                // The offset is global to the parser, so it must not leak into
+                // the next film opened after this one.
+                SubtitleSync.offsetMs = 0L
                 exoPlayer?.removeListener(trackListener)
             } catch (e: Exception) {
                 // Ignore listener removal errors
@@ -852,11 +945,22 @@ fun VideoPlayerScreen(
         showControls = false
     }
 
-    // Hide controls after a delay
-    LaunchedEffect(showControls, isPlaying, isSeeking, showSubtitleStyleDialog) {
+    // Hide controls after a delay. Three seconds of inactivity, and never while
+    // the time bar or a dialog holds the remote: a viewer lining up a moment
+    // would lose the bar under his own thumb.
+    LaunchedEffect(
+        showControls,
+        isPlaying,
+        isSeeking,
+        showSubtitleStyleDialog,
+        showTrackSelectionDialog,
+        seekBarFocused,
+        interactionSignal
+    ) {
         try {
-            if (showControls && isPlaying && !isSeeking && !showSubtitleStyleDialog) {
-                delay(if (isTv) 7000 else 3000) // TV keeps the controls a little longer
+            val busy = isSeeking || showSubtitleStyleDialog || showTrackSelectionDialog || seekBarFocused
+            if (showControls && isPlaying && !busy) {
+                delay(3000)
                 showControls = false
             }
         } catch (e: Exception) {
@@ -1001,6 +1105,9 @@ fun VideoPlayerScreen(
             factory = { ctx ->
                 try {
                     PlayerView(ctx).apply {
+                        // The real player, never a wrapper: PlayerView hands the
+                        // video surface to the player it is given, and a forwarding
+                        // player drops it, which plays the film black.
                         player = exoPlayer
                         useController = false // We're using our own controls
                         layoutParams = FrameLayout.LayoutParams(
@@ -1428,7 +1535,7 @@ fun VideoPlayerScreen(
                         modifier = Modifier
                             .fillMaxWidth(progressFraction)
                             .height(3.dp)
-                            .background(PlayerProgressOrange)
+                            .background(CCloudColors.AccentRed)
                     )
                 }
                 Text(
@@ -1450,7 +1557,9 @@ fun VideoPlayerScreen(
         if (showSubtitleStyleDialog) {
             SubtitleStyleDialog(
                 settings = subtitleSettings,
+                syncDelayMs = subtitleSyncMs.toInt(),
                 onChange = applySubtitleSettings,
+                onSyncChange = { subtitleSyncMs = it.toLong() },
                 onDismiss = { showSubtitleStyleDialog = false }
             )
         }
@@ -1812,6 +1921,22 @@ fun TrackSelectionDialog(
     )
 }
 
+/** Caption sync steps by a quarter second, which is what the eye can judge. */
+private const val SUBTITLE_SYNC_STEP_MS = 250
+
+/** Ten seconds either way covers a badly muxed track without losing the picture. */
+private const val MAX_SUBTITLE_SYNC_MS = 10_000
+
+/** Quiet time after the last press before the track is re-read for a shift. */
+private const val SUBTITLE_SYNC_REFRESH_DELAY_MS = 500L
+
+/**
+ * Signed label for the sync row: the sign is what the viewer reads first, and
+ * quarter steps need the second decimal to stay distinguishable.
+ */
+private fun formatSubtitleSync(offsetMs: Int): String =
+    if (offsetMs == 0) "0s" else String.format("%+.2fs", offsetMs / 1000f)
+
 /** A caption color offered in the player's subtitle dialog. */
 private data class SubtitleColorOption(val label: String, val argb: Int)
 
@@ -1841,7 +1966,9 @@ private val SubtitleBackgroundOptions = listOf(
 @Composable
 fun SubtitleStyleDialog(
     settings: SubtitleSettings,
+    syncDelayMs: Int,
     onChange: (SubtitleSettings) -> Unit,
+    onSyncChange: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
     AlertDialog(
@@ -1865,6 +1992,26 @@ fun SubtitleStyleDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                // Sync first: a track that runs ahead of the picture is what
+                // usually sends a viewer into this dialog. The offset touches
+                // only the running film and is never written to the prefs.
+                SubtitleStepperRow(
+                    label = "سینک زیرنویس",
+                    value = formatSubtitleSync(syncDelayMs),
+                    canDecrease = syncDelayMs > -MAX_SUBTITLE_SYNC_MS,
+                    canIncrease = syncDelayMs < MAX_SUBTITLE_SYNC_MS,
+                    onDecrease = {
+                        onSyncChange(
+                            (syncDelayMs - SUBTITLE_SYNC_STEP_MS).coerceAtLeast(-MAX_SUBTITLE_SYNC_MS)
+                        )
+                    },
+                    onIncrease = {
+                        onSyncChange(
+                            (syncDelayMs + SUBTITLE_SYNC_STEP_MS).coerceAtMost(MAX_SUBTITLE_SYNC_MS)
+                        )
+                    }
+                )
+
                 SubtitleStepperRow(
                     label = "اندازه",
                     value = "${settings.textSize.roundToInt()}",

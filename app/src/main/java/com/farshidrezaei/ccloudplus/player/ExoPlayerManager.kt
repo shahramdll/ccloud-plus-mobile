@@ -13,6 +13,8 @@ import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.extractor.text.DefaultSubtitleParserFactory
 import com.farshidrezaei.ccloudplus.core.config.ApiConfig
 import com.farshidrezaei.ccloudplus.core.config.AppConstants
 import com.farshidrezaei.ccloudplus.core.utils.StorageUtils
@@ -76,6 +78,22 @@ object ExoPlayerManager {
     }
 
     /**
+     * Media source factory that keeps captions in reach of the sync control.
+     *
+     * Parsing subtitles while the track is read (instead of at the last moment)
+     * is what lets [SubtitleSync] move a caption before or after the picture;
+     * the cached stream is unchanged.
+     */
+    private fun buildMediaSourceFactory(context: Context): MediaSource.Factory {
+        val factory = DefaultMediaSourceFactory(buildCacheDataSourceFactory(context))
+        factory.experimentalParseSubtitlesDuringExtraction(true)
+        factory.setSubtitleParserFactory(
+            SubtitleSyncParserFactory(DefaultSubtitleParserFactory())
+        )
+        return factory
+    }
+
+    /**
      * Points a player at the on-disk media cache, so a rewatch or a seek
      * backwards plays from storage instead of downloading the stream again.
      *
@@ -83,9 +101,7 @@ object ExoPlayerManager {
      * to play, which is why the caller keeps its plain builder as a fallback.
      */
     fun withMediaCache(builder: ExoPlayer.Builder, context: Context): ExoPlayer.Builder =
-        builder.setMediaSourceFactory(
-            DefaultMediaSourceFactory(buildCacheDataSourceFactory(context))
-        )
+        builder.setMediaSourceFactory(buildMediaSourceFactory(context))
 
     /**
      * Ties the disk cache to the stream that is about to play.
@@ -125,8 +141,7 @@ object ExoPlayerManager {
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
-        val dataSourceFactory = buildCacheDataSourceFactory(context)
-        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+        val mediaSourceFactory = buildMediaSourceFactory(context)
 
         return ExoPlayer.Builder(context.applicationContext)
             .setMediaSourceFactory(mediaSourceFactory)
