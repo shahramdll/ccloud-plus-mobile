@@ -26,6 +26,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
+import com.farshidrezaei.ccloudplus.BuildConfig
 import com.farshidrezaei.ccloudplus.core.config.AppConstants
 import com.farshidrezaei.ccloudplus.core.network.DnsPreset
 import com.farshidrezaei.ccloudplus.core.network.OkHttpClientProvider
@@ -602,8 +603,10 @@ fun SettingsScreen(
                             .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        // The version comes from the build itself, so the card can
+                        // never advertise a release that is no longer installed.
                         Text(
-                            text = "CCloud+ نسخه ۲.۰.۱",
+                            text = "CCloud+ نسخه ${BuildConfig.VERSION_NAME}",
                             style = CCloudTypography.TitleMedium.copy(fontWeight = FontWeight.Bold),
                             color = CCloudColors.TextPrimary
                         )
