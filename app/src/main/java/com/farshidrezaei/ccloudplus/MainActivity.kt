@@ -1,5 +1,6 @@
 package com.farshidrezaei.ccloudplus
 
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Bundle
@@ -34,8 +35,15 @@ import com.farshidrezaei.ccloudplus.ui.navigation.GlassBottomNavigation
 import com.farshidrezaei.ccloudplus.ui.navigation.GlassSidebarNavigation
 
 class MainActivity : ComponentActivity() {
+    /**
+     * Page the player asked to see when its own back button left the film. The
+     * player is a separate activity, so it can only point; this one navigates.
+     */
+    private val pendingDetailRoute = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        readDetailRequest(intent)
         
         // Set both branches explicitly: the TV mode can be toggled from Settings on
         // a device the system does not report as a television, and a portrait lock
@@ -53,19 +61,58 @@ class MainActivity : ComponentActivity() {
         
         setContent {
             CCloudTheme {
-                MainApp()
+                MainApp(
+                    detailRoute = pendingDetailRoute.value,
+                    onDetailRouteShown = { pendingDetailRoute.value = null }
+                )
             }
         }
+    }
+
+    /** The player already sat on this task: it hands its request over here. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        readDetailRequest(intent)
+    }
+
+    private fun readDetailRequest(intent: Intent?) {
+        val seriesId = intent?.getIntExtra(EXTRA_OPEN_SERIES_ID, 0) ?: 0
+        val movieId = intent?.getIntExtra(EXTRA_OPEN_MOVIE_ID, 0) ?: 0
+        if (seriesId > 0) {
+            pendingDetailRoute.value = AppScreens.SingleSeries.createRoute(seriesId)
+        } else if (movieId > 0) {
+            pendingDetailRoute.value = AppScreens.SingleMovie.createRoute(movieId)
+        }
+        // The request is spent; a rotation must not reopen the page.
+        intent?.removeExtra(EXTRA_OPEN_SERIES_ID)
+        intent?.removeExtra(EXTRA_OPEN_MOVIE_ID)
+    }
+
+    companion object {
+        const val EXTRA_OPEN_MOVIE_ID = "open_movie_id"
+        const val EXTRA_OPEN_SERIES_ID = "open_series_id"
     }
 }
 
 @Composable
-fun MainApp() {
+fun MainApp(
+    detailRoute: String? = null,
+    onDetailRouteShown: () -> Unit = {}
+) {
     val context = LocalContext.current
     val isTv = remember { DeviceUtils.isTv(context) }
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
+
+    // A player that closed on its back button asks for the page of the title it
+    // was showing; the request is spent once that page is on screen.
+    LaunchedEffect(detailRoute) {
+        val route = detailRoute ?: return@LaunchedEffect
+        navController.navigate(route) { launchSingleTop = true }
+        onDetailRouteShown()
+    }
 
     val isDark = when (ThemeManager.currentThemeMode) {
         AppThemeMode.SYSTEM -> isSystemInDarkTheme()

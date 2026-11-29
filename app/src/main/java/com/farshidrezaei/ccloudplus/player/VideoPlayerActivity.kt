@@ -51,6 +51,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.BrightnessMedium
@@ -95,7 +97,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -107,10 +111,13 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import com.farshidrezaei.ccloudplus.MainActivity
+import com.farshidrezaei.ccloudplus.data.model.Season
 import com.farshidrezaei.ccloudplus.data.model.SubtitleSettings
 import com.farshidrezaei.ccloudplus.data.model.VideoPlayerSettings
 import com.farshidrezaei.ccloudplus.data.model.FontSettings
 import com.farshidrezaei.ccloudplus.data.model.WatchedEpisode
+import com.farshidrezaei.ccloudplus.data.repository.SeasonsRepository
 import com.farshidrezaei.ccloudplus.core.utils.DeviceUtils
 import com.farshidrezaei.ccloudplus.core.utils.StorageUtils
 import com.farshidrezaei.ccloudplus.core.theme.CCloudColors
@@ -167,11 +174,106 @@ class VideoPlayerActivity : ComponentActivity() {
         const val EXTRA_SERIES_ID = "series_id"
         const val EXTRA_SEASON_ID = "season_id"
         const val EXTRA_EPISODE_ID = "episode_id"
+        const val EXTRA_SEASON_NUMBER = "season_number"
+        const val EXTRA_EPISODE_NUMBER = "episode_number"
+
+        // A series hands over its whole playlist, so the player can walk to the
+        // previous and next part on its own without going back to its page.
+        const val EXTRA_EPISODE_PLAYLIST = "episode_playlist"
+        const val EXTRA_PLAYLIST_INDEX = "playlist_index"
+
+        /** Keys of one [EXTRA_EPISODE_PLAYLIST] entry. */
+        internal const val PLAYLIST_ID = "episode_id"
+        internal const val PLAYLIST_URL = "url"
+        internal const val PLAYLIST_TITLE = "title"
+        internal const val PLAYLIST_POSTER = "poster"
+        internal const val PLAYLIST_MEDIA_ID = "media_id"
+        internal const val PLAYLIST_SEASON_NUMBER = "season_number"
+        internal const val PLAYLIST_EPISODE_NUMBER = "episode_number"
+
         const val REQUEST_WRITE_SETTINGS = 1001
 
         /** How far the remote jumps while the bottom time bar holds it. */
         const val SEEK_BAR_JUMP_MS = 3 * 60 * 1000L
         
+        /**
+         * Player intent for one entry of a series playlist. The series page opens
+         * an episode with it and the player reaches its neighbours with the very
+         * same function, so the title and the history fields of an episode never
+         * depend on how it was reached.
+         */
+        fun episodeIntent(context: Context, playlist: ArrayList<Bundle>, index: Int): Intent? {
+            val entry = playlist.getOrNull(index) ?: return null
+            return Intent(context, VideoPlayerActivity::class.java).apply {
+                putExtra(EXTRA_VIDEO_URL, entry.getString(PLAYLIST_URL))
+                putExtra("video_title", entry.getString(PLAYLIST_TITLE))
+                putExtra("media_id", entry.getInt(PLAYLIST_MEDIA_ID))
+                putExtra("media_type", "series")
+                putExtra("media_poster", entry.getString(PLAYLIST_POSTER))
+                putExtra(EXTRA_SERIES_ID, entry.getInt(PLAYLIST_MEDIA_ID))
+                putExtra(EXTRA_EPISODE_ID, entry.getInt(PLAYLIST_ID))
+                putExtra(EXTRA_SEASON_NUMBER, entry.getInt(PLAYLIST_SEASON_NUMBER))
+                putExtra(EXTRA_EPISODE_NUMBER, entry.getInt(PLAYLIST_EPISODE_NUMBER))
+                putParcelableArrayListExtra(EXTRA_EPISODE_PLAYLIST, playlist)
+                putExtra(EXTRA_PLAYLIST_INDEX, index)
+            }
+        }
+
+        /**
+         * One bundle per playable episode of the series, in viewing order. The
+         * player reads it to step to a neighbour; an episode without a source is
+         * left out, because there is nothing to play.
+         */
+        fun episodePlaylist(
+            seriesId: Int,
+            seriesTitle: String,
+            seriesPoster: String,
+            seasons: List<Season>
+        ): ArrayList<Bundle> {
+            val playlist = ArrayList<Bundle>()
+            seasons.forEachIndexed { seasonIndex, season ->
+                season.episodes.forEachIndexed { episodeIndex, episode ->
+                    val source = episode.sources.firstOrNull() ?: return@forEachIndexed
+                    playlist += Bundle().apply {
+                        putInt(PLAYLIST_ID, episode.id)
+                        putString(PLAYLIST_URL, source.url)
+                        putString(
+                            PLAYLIST_TITLE,
+                            episodeTitle(
+                                seriesTitle,
+                                seasonIndex + 1,
+                                episodeIndex + 1,
+                                episode.title
+                            )
+                        )
+                        putString(PLAYLIST_POSTER, episode.image.ifBlank { seriesPoster })
+                        putInt(PLAYLIST_MEDIA_ID, seriesId)
+                        putInt(PLAYLIST_SEASON_NUMBER, seasonIndex + 1)
+                        putInt(PLAYLIST_EPISODE_NUMBER, episodeIndex + 1)
+                    }
+                }
+            }
+            return playlist
+        }
+
+        /** Top-bar label of one episode: the series name, then the season and the part. */
+        fun episodeTitle(
+            seriesTitle: String,
+            seasonNumber: Int,
+            episodeNumber: Int,
+            fallback: String
+        ): String {
+            val position = listOfNotNull(
+                if (seasonNumber > 0) "فصل $seasonNumber" else null,
+                if (episodeNumber > 0) "قسمت $episodeNumber" else null
+            )
+            return if (position.isEmpty()) {
+                "$seriesTitle - $fallback"
+            } else {
+                (listOf(seriesTitle) + position).joinToString(" - ")
+            }
+        }
+
         fun start(context: Context, videoUrl: String) {
             val intent = Intent(context, VideoPlayerActivity::class.java).apply {
                 putExtra(EXTRA_VIDEO_URL, videoUrl)
@@ -195,6 +297,26 @@ class VideoPlayerActivity : ComponentActivity() {
     private var seriesId: Int? = null
     private var seasonId: Int? = null
     private var episodeId: Int? = null
+
+    /**
+     * Place of the episode inside its series. The history cards read it back as
+     * "season - episode", which the ids alone cannot tell a viewer.
+     */
+    private var seasonNumber = 0
+    private var episodeNumber = 0
+
+    /** Identity of the title on screen: the back button opens its own page. */
+    private var mediaId = 0
+    private var mediaType = "movie"
+    private var mediaPoster = ""
+
+    /**
+     * Playlist of the series on screen and where this part sits in it. They are
+     * state, because a history card opens an episode without one: the list arrives
+     * from the season feed a moment later and the two arrows follow it.
+     */
+    private val episodePlaylist = mutableStateOf<ArrayList<Bundle>>(arrayListOf())
+    private val playlistIndex = mutableIntStateOf(-1)
     private var playerInitialized = false
     private var isActivityResumed = false
     private var hasMarkedAsWatched = false
@@ -233,10 +355,10 @@ class VideoPlayerActivity : ComponentActivity() {
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         
         videoUrl = intent.getStringExtra(EXTRA_VIDEO_URL) ?: intent.getStringExtra("video_url")
-        val videoTitle = intent.getStringExtra("video_title") ?: ""
-        val mediaId = intent.getIntExtra("media_id", 0)
-        val mediaType = intent.getStringExtra("media_type") ?: "movie"
-        val mediaPoster = intent.getStringExtra("media_poster") ?: ""
+        val mediaTitle = intent.getStringExtra("video_title") ?: ""
+        mediaId = intent.getIntExtra("media_id", 0)
+        mediaType = intent.getStringExtra("media_type") ?: "movie"
+        mediaPoster = intent.getStringExtra("media_poster") ?: ""
         // A film the viewer already started opens where he left it. The
         // continue-watching card passes an explicit position, which wins over
         // the stored one.
@@ -245,6 +367,17 @@ class VideoPlayerActivity : ComponentActivity() {
         seriesId = intent.getIntExtra(EXTRA_SERIES_ID, -1).takeIf { it != -1 }
         seasonId = intent.getIntExtra(EXTRA_SEASON_ID, -1).takeIf { it != -1 }
         episodeId = intent.getIntExtra(EXTRA_EPISODE_ID, -1).takeIf { it != -1 }
+        seasonNumber = intent.getIntExtra(EXTRA_SEASON_NUMBER, 0)
+        episodeNumber = intent.getIntExtra(EXTRA_EPISODE_NUMBER, 0)
+        @Suppress("DEPRECATION")
+        episodePlaylist.value =
+            intent.getParcelableArrayListExtra(EXTRA_EPISODE_PLAYLIST) ?: arrayListOf()
+        playlistIndex.value = intent.getIntExtra(EXTRA_PLAYLIST_INDEX, -1)
+        // A history card opens an episode with nothing but its numbers, so the
+        // neighbours are looked up in the season feed instead of being lost.
+        if (episodePlaylist.value.isEmpty() && mediaType == "series" && seasonNumber > 0) {
+            loadPlaylistFromApi(mediaId, mediaTitle)
+        }
 
         try {
             seekStepMs = StorageUtils.loadVideoPlayerSettings(this).seekTimeSeconds * 1000L
@@ -269,7 +402,7 @@ class VideoPlayerActivity : ComponentActivity() {
                 CompositionLocalProvider(LocalIndication provides TvFocusIndication) {
                     VideoPlayerScreen(
                         videoUrl = videoUrl!!,
-                        videoTitle = videoTitle,
+                        videoTitle = mediaTitle,
                         mediaId = mediaId,
                         mediaType = mediaType,
                         mediaPoster = mediaPoster,
@@ -277,7 +410,18 @@ class VideoPlayerActivity : ComponentActivity() {
                         seriesId = seriesId,
                         seasonId = seasonId,
                         episodeId = episodeId,
+                        seasonNumber = seasonNumber,
+                        episodeNumber = episodeNumber,
                         onBack = this::finish,
+                        onOpenDetails = this::openDetails,
+                        onPlayPreviousEpisode = if (playlistIndex.value > 0) {
+                            { playEpisode(playlistIndex.value - 1) }
+                        } else null,
+                        onPlayNextEpisode = if (
+                            playlistIndex.value in 0 until episodePlaylist.value.lastIndex
+                        ) {
+                            { playEpisode(playlistIndex.value + 1) }
+                        } else null,
                         onControlsVisibilityChanged = { controlsVisible = it },
                         onSeekBarFocusChanged = { seekBarFocused = it },
                         showControlsSignal = showControlsSignal,
@@ -293,6 +437,62 @@ class VideoPlayerActivity : ComponentActivity() {
         }
     }
     
+    /** Leaves this part for its neighbour, the way a disc player would. */
+    private fun playEpisode(index: Int) {
+        val next = episodeIntent(this, episodePlaylist.value, index) ?: return
+        startActivity(next)
+        finish()
+    }
+
+    /**
+     * A series opened from a history card carries no playlist, and its season feed
+     * is the only source of the neighbours. It is fetched while the film plays; the
+     * two arrows appear as soon as it lands, and the episode keeps playing if it
+     * cannot be fetched.
+     */
+    private fun loadPlaylistFromApi(series: Int, title: String) {
+        if (series <= 0) return
+        lifecycleScope.launch {
+            val seasons = try {
+                SeasonsRepository().getSeasons(series)
+            } catch (e: Exception) {
+                return@launch
+            }
+            val playlist = episodePlaylist(
+                seriesId = series,
+                seriesTitle = title.substringBefore(" - ").trim(),
+                seriesPoster = mediaPoster,
+                seasons = seasons
+            )
+            val current = playlist.indexOfFirst {
+                it.getInt(PLAYLIST_SEASON_NUMBER) == seasonNumber &&
+                    it.getInt(PLAYLIST_EPISODE_NUMBER) == episodeNumber
+            }
+            if (current >= 0) {
+                episodePlaylist.value = playlist
+                playlistIndex.value = current
+            }
+        }
+    }
+
+    /**
+     * The back button of the player leads to the title's own page, whatever the
+     * player was opened from: a bare finish would land on Home after a hero or a
+     * continue-watching card.
+     */
+    private fun openDetails() {
+        val target = Intent(this, MainActivity::class.java).apply {
+            if (mediaType == "series") {
+                putExtra(MainActivity.EXTRA_OPEN_SERIES_ID, mediaId)
+            } else {
+                putExtra(MainActivity.EXTRA_OPEN_MOVIE_ID, mediaId)
+            }
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        startActivity(target)
+        finish()
+    }
+
     /**
      * The bottom time bar owns the side keys while the remote rests on it: a
      * press jumps three minutes instead of nudging the slider by a pixel, and
@@ -517,7 +717,15 @@ fun VideoPlayerScreen(
     seriesId: Int?,
     seasonId: Int?,
     episodeId: Int?,
+    // Where the episode sits in its series; the history card reads it back.
+    seasonNumber: Int = 0,
+    episodeNumber: Int = 0,
     onBack: () -> Unit,
+    /** The player's own back button: the title's page, not the screen behind. */
+    onOpenDetails: () -> Unit = onBack,
+    /** A series offers its neighbours here; a film leaves these empty. */
+    onPlayPreviousEpisode: (() -> Unit)? = null,
+    onPlayNextEpisode: (() -> Unit)? = null,
     onControlsVisibilityChanged: (Boolean) -> Unit = {},
     onSeekBarFocusChanged: (Boolean) -> Unit = {},
     showControlsSignal: Int = 0,
@@ -730,7 +938,8 @@ fun VideoPlayerScreen(
                     if (mediaId > 0 && dur > 0) {
                         StorageUtils.savePlaybackPosition(
                             context, mediaId, mediaType, videoTitle, mediaPoster, videoUrl,
-                            pos, dur, seriesId ?: 0, seasonId ?: 0, episodeId ?: 0
+                            pos, dur, seriesId ?: 0, seasonId ?: 0, episodeId ?: 0,
+                            seasonNumber, episodeNumber
                         )
                     }
                 }
@@ -754,7 +963,8 @@ fun VideoPlayerScreen(
                 if (mediaId > 0 && dur > 0) {
                     StorageUtils.savePlaybackPosition(
                         context, mediaId, mediaType, videoTitle, mediaPoster, videoUrl,
-                        pos, dur, seriesId ?: 0, seasonId ?: 0, episodeId ?: 0
+                        pos, dur, seriesId ?: 0, seasonId ?: 0, episodeId ?: 0,
+                        seasonNumber, episodeNumber
                     )
                 }
             }
@@ -1224,8 +1434,8 @@ fun VideoPlayerScreen(
                         .padding(start = 16.dp, end = 16.dp, top = 32.dp, bottom = 16.dp)
                 ) {
                     PlayerIconButton(
-                        onClick = onBack,
-                        contentDescription = "Back",
+                        onClick = onOpenDetails,
+                        contentDescription = "توضیحات",
                         icon = Icons.AutoMirrored.Filled.ArrowBack,
                         modifier = Modifier.align(Alignment.CenterStart)
                     )
@@ -1263,6 +1473,17 @@ fun VideoPlayerScreen(
                         horizontalArrangement = Arrangement.spacedBy(40.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        // A series adds the previous part on the far side; the
+                        // ten-second nudges stay where they are.
+                        onPlayPreviousEpisode?.let { playPrevious ->
+                            PlayerIconButton(
+                                onClick = playPrevious,
+                                contentDescription = "قسمت قبل",
+                                icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                backgroundColor = EpisodeArrowBlue
+                            )
+                        }
+
                         // Rewind 10s
                         PlayerIconButton(
                             onClick = {
@@ -1299,6 +1520,17 @@ fun VideoPlayerScreen(
                             contentDescription = "Forward 10s",
                             icon = Icons.Default.Forward
                         )
+
+                        // The next part joins the row after the nudges, and only
+                        // when the series has one.
+                        onPlayNextEpisode?.let { playNext ->
+                            PlayerIconButton(
+                                onClick = playNext,
+                                contentDescription = "قسمت بعد",
+                                icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                backgroundColor = EpisodeArrowBlue
+                            )
+                        }
                     }
                 }
 
@@ -1526,10 +1758,13 @@ fun VideoPlayerScreen(
         // Permanent playback strip. It is glued to the top edge and never fades:
         // where the film stands and how much of it is left have to be readable
         // without summoning the overlay first. Laid out left to right on purpose,
-        // so the remaining time keeps sitting in the physical right corner.
+        // so the length of the film sits in the physical left corner and what is
+        // left of it in the right one. The strip is thin and the captions small:
+        // both are a hint over the picture, not a band across it.
         val progressFraction = if (duration > 0) {
             (currentPosition.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
         } else 0f
+        val stripTimeStyle = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp)
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             Column(
                 modifier = Modifier
@@ -1539,28 +1774,46 @@ fun VideoPlayerScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(3.dp)
+                        .height(2.dp)
                         .background(Color.White.copy(alpha = 0.16f))
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(progressFraction)
-                            .height(3.dp)
+                            .height(2.dp)
                             .background(CCloudColors.AccentRed)
                     )
                 }
-                Text(
-                    text = "− " + formatTime((duration - currentPosition).coerceAtLeast(0L)),
-                    color = Color.White,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFamily = FontManager.loadFontFamily(context, fontSettings.fontType),
-                    modifier = Modifier
-                        .align(Alignment.End)
-                        .padding(top = 6.dp, end = 20.dp)
-                        .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                )
+
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = formatTime(duration),
+                        color = Color.White,
+                        style = stripTimeStyle,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontManager.loadFontFamily(context, fontSettings.fontType),
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(top = 4.dp, start = 6.dp)
+                            // Barely there: enough to lift the digits off a bright
+                            // frame, too faint to read as a panel.
+                            .background(Color.Black.copy(alpha = 0.22f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+
+                    Text(
+                        text = "− " + formatTime((duration - currentPosition).coerceAtLeast(0L)),
+                        color = Color.White,
+                        style = stripTimeStyle,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontManager.loadFontFamily(context, fontSettings.fontType),
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(top = 4.dp, end = 6.dp)
+                            .background(Color.Black.copy(alpha = 0.22f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                }
             }
         }
 
@@ -1585,6 +1838,9 @@ fun VideoPlayerScreen(
         }
     }
 }
+
+/** Episode arrows of a series: blue, so they never read as film seek buttons. */
+private val EpisodeArrowBlue = Color(0xFF2F6BFF)
 
 /**
  * Circular player button that behaves on a remote.
@@ -1986,7 +2242,9 @@ fun SubtitleStyleDialog(
         onDismissRequest = onDismiss,
         // The player has no Material theme around it, so the dialog is given the
         // app's night surface explicitly: a light sheet would flash a dark room.
-        containerColor = Color(0xFF141418),
+        // The sheet is also a little see-through: the caption on the film below
+        // stays visible, so a viewer can watch the line move while he tunes it.
+        containerColor = Color(0xFF141418).copy(alpha = 0.70f),
         titleContentColor = Color.White,
         textContentColor = Color.White,
         title = {

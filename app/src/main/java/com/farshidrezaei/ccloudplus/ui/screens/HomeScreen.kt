@@ -1,6 +1,10 @@
 package com.farshidrezaei.ccloudplus.ui.screens
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -42,6 +46,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
+import androidx.navigation.compose.currentBackStackEntryAsState
 import coil.compose.AsyncImage
 import com.farshidrezaei.ccloudplus.core.theme.CCloudColors
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTheme
@@ -64,6 +69,8 @@ import com.farshidrezaei.ccloudplus.ui.components.GlassBox
 import com.farshidrezaei.ccloudplus.ui.components.RefreshableContent
 import com.farshidrezaei.ccloudplus.ui.components.RequestInitialTvFocus
 import com.farshidrezaei.ccloudplus.ui.components.RemoveBadge
+import com.farshidrezaei.ccloudplus.ui.components.TvButton
+import com.farshidrezaei.ccloudplus.ui.components.TvTextButton
 import com.farshidrezaei.ccloudplus.ui.components.tvFocusFrame
 import com.farshidrezaei.ccloudplus.ui.components.tvFocusScale
 import com.farshidrezaei.ccloudplus.ui.navigation.AppScreens
@@ -183,6 +190,15 @@ fun HomeScreen(
     val heroFocusRequester = remember { FocusRequester() }
     RequestInitialTvFocus(heroFocusRequester, enabled = isTv && featuredMovies.isNotEmpty())
 
+    // Home is the start destination, so BACK there is the way out of the app
+    // itself. Asking first keeps a press meant for a row from dropping the
+    // viewer out of the box mid-browse.
+    var showExitConfirm by remember { mutableStateOf(false) }
+    val currentRoute = navController.currentBackStackEntryAsState().value?.destination?.route
+    BackHandler(enabled = currentRoute == AppScreens.Home.route) {
+        showExitConfirm = true
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -285,6 +301,8 @@ fun HomeScreen(
                                             putExtra("media_type", item.type)
                                             putExtra("media_poster", item.poster)
                                             putExtra("seek_to", item.positionMs)
+                                            putExtra(VideoPlayerActivity.EXTRA_SEASON_NUMBER, item.seasonNumber)
+                                            putExtra(VideoPlayerActivity.EXTRA_EPISODE_NUMBER, item.episodeNumber)
                                         }
                                         context.startActivity(intent)
                                     },
@@ -439,6 +457,18 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    if (showExitConfirm) {
+        ExitConfirmDialog(
+            onConfirm = {
+                showExitConfirm = false
+                // The task leaves with the activity: a plain finish would keep
+                // an empty shell of the app in the recents row of the box.
+                context.findActivity()?.finishAndRemoveTask()
+            },
+            onDismiss = { showExitConfirm = false }
+        )
     }
 }
 
@@ -1107,6 +1137,55 @@ private fun MiniPosterCard(
             }
         }
     }
+}
+
+/** Last word of the app: leaves only on a deliberate press. */
+@Composable
+private fun ExitConfirmDialog(
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CCloudColors.OnDarkSurface,
+        title = {
+            Text(
+                text = "خروج از برنامه",
+                style = CCloudTypography.TitleMedium,
+                color = CCloudColors.OnDarkPrimary
+            )
+        },
+        text = {
+            Text(
+                text = "می‌خواهید از CCloud+ خارج شوید؟",
+                style = CCloudTypography.BodyMedium,
+                color = CCloudColors.OnDarkSecondary
+            )
+        },
+        confirmButton = {
+            TvButton(onClick = onConfirm) {
+                Text("خروج")
+            }
+        },
+        dismissButton = {
+            TvTextButton(onClick = onDismiss) {
+                Text("انصراف", color = CCloudColors.OnDarkPrimary)
+            }
+        }
+    )
+}
+
+/**
+ * Walks the context chain: `LocalContext` hands out a wrapper rather than the
+ * activity itself, and only the activity owns the task the app lives in.
+ */
+private fun Context.findActivity(): Activity? {
+    var current: Context = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext ?: return null
+    }
+    return null
 }
 
 // Poster caption on a black scrim, shared by the origin and genre tags.

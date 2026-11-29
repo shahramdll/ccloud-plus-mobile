@@ -47,6 +47,9 @@ fun MediaCard(
     movie: Movie,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
+    // A page that lists saved titles needs a way out of the list; when given,
+    // the card grows a corner badge of its own.
+    onRemove: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     focusRequester: FocusRequester? = null
 ) {
@@ -183,6 +186,16 @@ fun MediaCard(
                         )
                     }
 
+                    if (onRemove != null) {
+                        RemoveBadge(
+                            contentDescription = "حذف ${movie.title}",
+                            onRemove = onRemove,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(6.dp)
+                        )
+                    }
+
                     // The tags live on the artwork itself, so the frame can
                     // close right under the name. The producing country sits
                     // above the genre, so a country shelf reads at a glance.
@@ -194,9 +207,9 @@ fun MediaCard(
                                 .padding(
                                     start = 6.dp,
                                     bottom = 6.dp,
-                                    // Keep the chips clear of the quick-action
-                                    // button that sits in the opposite corner.
-                                    end = if (isTv && onLongClick != null) 40.dp else 6.dp
+                                    // Keep the chips clear of the corner
+                                    // buttons (quick actions or the remove badge).
+                                    end = if ((isTv && onLongClick != null) || onRemove != null) 40.dp else 6.dp
                                 ),
                             verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {

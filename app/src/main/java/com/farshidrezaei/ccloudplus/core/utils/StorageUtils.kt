@@ -628,7 +628,9 @@ object StorageUtils {
         durationMs: Long,
         seriesId: Int = 0,
         seasonId: Int = 0,
-        episodeId: Int = 0
+        episodeId: Int = 0,
+        seasonNumber: Int = 0,
+        episodeNumber: Int = 0
     ) {
         if (durationMs <= 0 || positionMs < 5000) return
         // If finished > 95%, remove from continue watching
@@ -651,6 +653,8 @@ object StorageUtils {
                 seriesId = seriesId,
                 seasonId = seasonId,
                 episodeId = episodeId,
+                seasonNumber = seasonNumber,
+                episodeNumber = episodeNumber,
                 timestamp = System.currentTimeMillis()
             )
             items.add(0, item)

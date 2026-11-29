@@ -106,12 +106,45 @@ fun SingleSeriesScreen(
                     isSeasonsLoading = seasonsViewModel.isLoading,
                     onBackClick = { navController.popBackStack() },
                     onPlayEpisode = { episode, source ->
+                        // The top bar names the season and the part, and the player
+                        // walks to the neighbours on its own, so the whole series
+                        // travels with the intent.
+                        val seasons = seasonsViewModel.seasons
+                        val seasonIndex = seasons
+                            .indexOfFirst { season -> season.episodes.any { it.id == episode.id } }
+                        val seasonNumber = if (seasonIndex >= 0) seasonIndex + 1 else 0
+                        val episodeNumber = if (seasonIndex >= 0) {
+                            seasons[seasonIndex].episodes.indexOfFirst { it.id == episode.id } + 1
+                        } else 0
+                        val playlist = VideoPlayerActivity.episodePlaylist(
+                            seriesId = series!!.id,
+                            seriesTitle = series!!.title,
+                            seriesPoster = series!!.image,
+                            seasons = seasons
+                        )
+                        val playlistIndex = playlist.indexOfFirst {
+                            it.getInt(VideoPlayerActivity.PLAYLIST_ID) == episode.id
+                        }
                         val intent = Intent(context, VideoPlayerActivity::class.java).apply {
                             putExtra("video_url", source.url)
-                            putExtra("video_title", "${series!!.title} - ${episode.title} (${source.quality})")
+                            putExtra(
+                                "video_title",
+                                VideoPlayerActivity.episodeTitle(
+                                    series!!.title,
+                                    seasonNumber,
+                                    episodeNumber,
+                                    episode.title
+                                )
+                            )
                             putExtra("media_id", series!!.id)
                             putExtra("media_type", "series")
                             putExtra("media_poster", episode.image.ifBlank { series!!.image })
+                            putExtra(VideoPlayerActivity.EXTRA_SERIES_ID, series!!.id)
+                            putExtra(VideoPlayerActivity.EXTRA_EPISODE_ID, episode.id)
+                            putExtra(VideoPlayerActivity.EXTRA_SEASON_NUMBER, seasonNumber)
+                            putExtra(VideoPlayerActivity.EXTRA_EPISODE_NUMBER, episodeNumber)
+                            putParcelableArrayListExtra(VideoPlayerActivity.EXTRA_EPISODE_PLAYLIST, playlist)
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYLIST_INDEX, playlistIndex)
                         }
                         context.startActivity(intent)
                     }

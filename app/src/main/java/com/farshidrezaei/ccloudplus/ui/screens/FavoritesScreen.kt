@@ -9,16 +9,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -29,28 +28,23 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
-import coil.compose.AsyncImage
 import com.farshidrezaei.ccloudplus.core.theme.CCloudColors
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTheme
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTypography
 import com.farshidrezaei.ccloudplus.core.theme.TvDimens
 import com.farshidrezaei.ccloudplus.core.utils.DeviceUtils
 import com.farshidrezaei.ccloudplus.core.utils.StorageUtils
-import com.farshidrezaei.ccloudplus.data.model.FavoriteItem
 import com.farshidrezaei.ccloudplus.data.model.toMovie
-import com.farshidrezaei.ccloudplus.data.model.toSeries
+import com.farshidrezaei.ccloudplus.ui.components.MediaCard
 import com.farshidrezaei.ccloudplus.ui.components.RequestInitialTvFocus
 import com.farshidrezaei.ccloudplus.ui.components.TvButton
 import com.farshidrezaei.ccloudplus.ui.components.TvIconButton
 import com.farshidrezaei.ccloudplus.ui.components.TvTextButton
-import com.farshidrezaei.ccloudplus.ui.components.tvFocusScale
 import com.farshidrezaei.ccloudplus.ui.navigation.AppScreens
 
 private enum class FavoriteTab(val title: String) {
@@ -268,21 +262,30 @@ fun FavoritesScreen(navController: NavController) {
                     }
                 }
             } else {
-                LazyColumn(
+                // The saved titles sit in the same frame they wear everywhere
+                // else: a poster card, not a row of text. The corner badge is the
+                // way back out of the list.
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(if (isTv) TvDimens.GridColumns else 3),
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = if (isTv) TvDimens.ContentGutter else 16.dp,
                         end = if (isTv) TvDimens.ContentGutter else 16.dp,
                         bottom = 4.dp
                     ),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(
+                        if (isTv) TvDimens.GridSpacing else 10.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(
+                        if (isTv) TvDimens.GridSpacing else 12.dp
+                    )
                 ) {
                     itemsIndexed(
                         items = filteredFavorites,
                         key = { _, item -> "${item.type}_${item.id}" }
                     ) { index, item ->
-                        FavoriteListItem(
-                            item = item,
+                        MediaCard(
+                            movie = item.toMovie(),
                             onClick = {
                                 if (item.type == "movie") {
                                     StorageUtils.saveFavoriteToDatabase(context, item)
@@ -295,6 +298,10 @@ fun FavoritesScreen(navController: NavController) {
                             onRemove = {
                                 StorageUtils.removeFavorite(context, item.id, item.type)
                                 favorites = StorageUtils.loadAllFavorites(context)
+                                // The card that was focused may be the one that
+                                // just left, so the remote keeps a valid target.
+                                focusedIndex =
+                                    focusedIndex.coerceIn(0, (filteredFavorites.size - 1).coerceAtLeast(0))
                             },
                             focusRequester = if (index == focusedIndex) firstItemRequester else null,
                             modifier = if (isTv) {
@@ -308,133 +315,6 @@ fun FavoritesScreen(navController: NavController) {
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun FavoriteListItem(
-    item: FavoriteItem,
-    onClick: () -> Unit,
-    onRemove: () -> Unit,
-    modifier: Modifier = Modifier,
-    focusRequester: FocusRequester? = null
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isFocused by interactionSource.collectIsFocusedAsState()
-
-    val scale by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (isFocused) 1.02f else 1.0f,
-        label = "fav_scale"
-    )
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .tvFocusScale(scale)
-            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .clip(RoundedCornerShape(14.dp))
-            .background(CCloudColors.GlassSurface)
-            .border(
-                width = if (isFocused) TvDimens.FocusBorderWidth else 1.dp,
-                color = if (isFocused) CCloudColors.GlassBorderFocus else CCloudColors.GlassBorder,
-                shape = RoundedCornerShape(14.dp)
-            )
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            )
-            .padding(10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        // Red Heart Remove Button on right (in RTL) / action side
-        TvIconButton(
-            onClick = onRemove,
-            modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(Color(0x22E50914))
-        ) {
-            Icon(
-                imageVector = Icons.Default.Favorite,
-                contentDescription = "حذف از نشان‌شده‌ها",
-                tint = CCloudColors.AccentRed,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-
-        Spacer(modifier = Modifier.width(12.dp))
-
-        // Info Column
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = item.title,
-                style = CCloudTypography.BodyMedium.copy(fontWeight = FontWeight.Bold),
-                color = CCloudColors.TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // Type badge
-                Text(
-                    text = if (item.type == "movie") "فیلم" else "سریال",
-                    style = CCloudTypography.LabelSmall,
-                    color = CCloudColors.TextMuted
-                )
-
-                if (item.year > 0) {
-                    Text(
-                        text = "• ${item.year}",
-                        style = CCloudTypography.LabelSmall,
-                        color = CCloudColors.TextMuted
-                    )
-                }
-
-                if (item.imdb > 0.0) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Star,
-                            contentDescription = null,
-                            tint = CCloudColors.RatingGold,
-                            modifier = Modifier.size(11.dp)
-                        )
-                        Text(
-                            text = String.format("%.1f", item.imdb),
-                            style = CCloudTypography.LabelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = CCloudColors.RatingGold
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.width(12.dp))
-
-        // Poster Thumbnail
-        Box(
-            modifier = Modifier
-                .width(60.dp)
-                .height(84.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(CCloudColors.SurfaceDark)
-        ) {
-            AsyncImage(
-                model = item.image,
-                contentDescription = item.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
         }
     }
 }

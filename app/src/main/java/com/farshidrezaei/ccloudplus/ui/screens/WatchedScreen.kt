@@ -322,6 +322,10 @@ private fun startWatching(
         putExtra("media_type", item.type)
         putExtra("media_poster", item.poster)
         putExtra("seek_to", item.positionMs)
+        // Resuming keeps the episode's place in the series, so the card still
+        // reads as season and episode after the next save.
+        putExtra(VideoPlayerActivity.EXTRA_SEASON_NUMBER, item.seasonNumber)
+        putExtra(VideoPlayerActivity.EXTRA_EPISODE_NUMBER, item.episodeNumber)
     }
     context.startActivity(intent)
 }

@@ -17,6 +17,10 @@ data class ContinueWatchingItem(
     val seriesId: Int = 0,
     val seasonId: Int = 0,
     val episodeId: Int = 0,
+    // Position of the episode inside its series, recorded when playback starts.
+    // Entries written before this existed keep 0 and fall back to the title.
+    val seasonNumber: Int = 0,
+    val episodeNumber: Int = 0,
     val timestamp: Long = System.currentTimeMillis()
 ) {
     val progressFloat: Float
@@ -31,9 +35,10 @@ data class ContinueWatchingItem(
         get() = QUALITY_TAG.replace(title, "").trim()
 
     /**
-     * Series entries read as two card lines — the show above, the episode below —
-     * so a history full of episodes still reads as a list of shows. A film, and
-     * any older entry without the separator, keeps the single line.
+     * Series entries read as two card lines — the show above, where the viewer
+     * stands below — so a history full of episodes still reads as a list of
+     * shows. The second line is the season and episode number rather than the
+     * episode's own name; older entries without those numbers keep the name.
      *
      * Both screens that list the history (home and the watched page) go through
      * here, so the two never drift apart.
@@ -46,6 +51,11 @@ data class ContinueWatchingItem(
             if (separator <= 0) return null
             val show = cleaned.substring(0, separator).trim()
             val episode = cleaned.substring(separator + 3).trim()
-            return if (show.isNotEmpty() && episode.isNotEmpty()) show to episode else null
+            val position = if (seasonNumber > 0 && episodeNumber > 0) {
+                "فصل $seasonNumber - قسمت $episodeNumber"
+            } else {
+                episode
+            }
+            return if (show.isNotEmpty() && position.isNotEmpty()) show to position else null
         }
 }
