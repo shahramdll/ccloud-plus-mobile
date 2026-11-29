@@ -3,8 +3,10 @@ package com.farshidrezaei.ccloudplus.ui.components
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -12,6 +14,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
@@ -27,6 +31,7 @@ import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,6 +46,7 @@ import com.farshidrezaei.ccloudplus.core.utils.DescriptionUtils
 import com.farshidrezaei.ccloudplus.core.utils.DeviceUtils
 import com.farshidrezaei.ccloudplus.data.model.Movie
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun FeaturedHeroCarousel(
@@ -56,6 +62,11 @@ fun FeaturedHeroCarousel(
     val isTv = remember(localContext) { DeviceUtils.isTv(localContext) }
     val items = remember(featuredItems) { featuredItems.take(6) }
     val pagerState = rememberPagerState(pageCount = { items.size })
+    val scope = rememberCoroutineScope()
+
+    // Half of the old height: the banner introduces the shelves, it no longer
+    // owns the screen, so the rows under it stay above the fold.
+    val heroHeight = 340.dp / 2
 
     // Auto-advance stops as soon as the user is on the banner, otherwise the
     // artwork changes under the focused button while the poster is being read.
@@ -72,12 +83,15 @@ fun FeaturedHeroCarousel(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(340.dp)
+            .height(heroHeight)
             .clip(RoundedCornerShape(20.dp))
     ) {
         HorizontalPager(
             state = pagerState,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize(),
+            // With a remote the banner is walked with its own two arrows, so the
+            // pager must not take the side keys while a button is focused.
+            userScrollEnabled = !isTv
         ) { page ->
             val movie = items[page]
 
@@ -102,17 +116,39 @@ fun FeaturedHeroCarousel(
                         movie = movie,
                         playFocusRequester = playFocusRequester,
                         onActionsFocusChange = { actionsFocused = it },
-                        titleMaxLines = 2,
-                        synopsisMaxLines = 4,
+                        titleMaxLines = 1,
+                        synopsisMaxLines = 0,
                         onPlayClick = onPlayClick,
                         onDetailsClick = onDetailsClick,
+                        // The banner slides by its own two arrows; the D-pad never
+                        // changes the page while the remote rests on a button.
+                        onPreviousPage = if (items.size > 1) {
+                            {
+                                scope.launch {
+                                    pagerState.animateScrollToPage(
+                                        (pagerState.currentPage - 1 + items.size) % items.size,
+                                        animationSpec = tween(400)
+                                    )
+                                }
+                            }
+                        } else null,
+                        onNextPage = if (items.size > 1) {
+                            {
+                                scope.launch {
+                                    pagerState.animateScrollToPage(
+                                        (pagerState.currentPage + 1) % items.size,
+                                        animationSpec = tween(400)
+                                    )
+                                }
+                            }
+                        } else null,
                         // The panel is a half-height block beside the artwork, so
                         // its content sits centred instead of sinking to the floor.
                         centerContent = true,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .padding(horizontal = 28.dp, vertical = 24.dp)
+                            .padding(horizontal = 28.dp, vertical = 6.dp)
                     )
 
                     HeroArtwork(
@@ -299,12 +335,12 @@ private fun HeroOverlayPage(
             playFocusRequester = playFocusRequester,
             onActionsFocusChange = onActionsFocusChange,
             titleMaxLines = 1,
-            synopsisMaxLines = 2,
+            synopsisMaxLines = 1,
             onPlayClick = onPlayClick,
             onDetailsClick = onDetailsClick,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 20.dp, vertical = 20.dp)
+                .padding(horizontal = 20.dp, vertical = 12.dp)
         )
     }
 }
@@ -319,7 +355,9 @@ private fun HeroInfoPanel(
     onPlayClick: (Movie) -> Unit,
     onDetailsClick: (Movie) -> Unit,
     modifier: Modifier = Modifier,
-    centerContent: Boolean = false
+    centerContent: Boolean = false,
+    onPreviousPage: (() -> Unit)? = null,
+    onNextPage: (() -> Unit)? = null
 ) {
     Column(
         modifier = modifier,
@@ -395,18 +433,37 @@ private fun HeroInfoPanel(
         val synopsis = remember(movie.description) {
             DescriptionUtils.synopsis(movie.description)
         }
-        if (synopsis.isNotBlank()) {
+        if (synopsis.isNotBlank() && synopsisMaxLines > 0) {
             Text(
                 text = synopsis,
+                maxLines = synopsisMaxLines,
                 style = CCloudTypography.BodyMedium,
                 color = CCloudColors.OnDarkSecondary,
-                maxLines = synopsisMaxLines,
                 overflow = TextOverflow.Ellipsis,
                 lineHeight = 18.sp
             )
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // The banner slides with these two arrows instead of the side keys of
+        // the remote, so they sit right above the play button.
+        if (onPreviousPage != null && onNextPage != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HeroArrowButton(
+                    icon = Icons.Filled.KeyboardArrowRight,
+                    contentDescription = "بنر قبلی",
+                    onClick = onPreviousPage
+                )
+                HeroArrowButton(
+                    icon = Icons.Filled.KeyboardArrowLeft,
+                    contentDescription = "بنر بعدی",
+                    onClick = onNextPage
+                )
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+        }
 
         // Action buttons
         Row(
@@ -442,5 +499,43 @@ private fun HeroInfoPanel(
                 onClick = { onDetailsClick(movie) }
             )
         }
+    }
+}
+
+/** Small page arrow of the banner, sized to sit above the action row. */
+@Composable
+private fun HeroArrowButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+
+    Box(
+        modifier = Modifier
+            .size(28.dp)
+            .clip(CircleShape)
+            .background(
+                if (focused) CCloudColors.GlassSurfaceHover else CCloudColors.GlassSurface
+            )
+            .border(
+                if (focused) 2.dp else 1.dp,
+                if (focused) CCloudColors.GlassBorderFocus else CCloudColors.GlassBorder,
+                CircleShape
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = CCloudColors.TextPrimary,
+            modifier = Modifier.size(20.dp)
+        )
     }
 }
