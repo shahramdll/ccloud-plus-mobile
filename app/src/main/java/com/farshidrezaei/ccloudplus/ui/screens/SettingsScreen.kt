@@ -612,6 +612,11 @@ fun SettingsScreen(
                             style = CCloudTypography.BodyMedium,
                             color = CCloudColors.TextSecondary
                         )
+                        Text(
+                            text = "بهینه‌سازی برای اندروید تی‌وی توسط shahramdll",
+                            style = CCloudTypography.BodyMedium,
+                            color = CCloudColors.TextSecondary
+                        )
 
                         Spacer(modifier = Modifier.height(4.dp))
 
