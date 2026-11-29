@@ -384,11 +384,22 @@ class VideoPlayerActivity : ComponentActivity() {
                         seekBy(seekStepMs)
                         return true
                     }
+                    // With no controls on screen the OK key of the remote is the
+                    // play/pause key: it pauses and resumes where the viewer is,
+                    // and the overlay stays away so the picture is never covered.
+                    android.view.KeyEvent.KEYCODE_DPAD_CENTER,
+                    android.view.KeyEvent.KEYCODE_ENTER,
+                    android.view.KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                        // A held key repeats; only the first press toggles.
+                        if ((event?.repeatCount ?: 0) == 0) {
+                            player.playWhenReady = !player.playWhenReady
+                        }
+                        return true
+                    }
                 }
 
                 // Any other press brings the overlay back.
                 when (keyCode) {
-                    android.view.KeyEvent.KEYCODE_DPAD_CENTER,
                     android.view.KeyEvent.KEYCODE_DPAD_UP,
                     android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
                         showControlsSignal++
