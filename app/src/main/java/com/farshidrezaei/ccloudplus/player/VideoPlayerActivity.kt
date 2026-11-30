@@ -1758,8 +1758,8 @@ fun VideoPlayerScreen(
         // Permanent playback strip. It is glued to the top edge and never fades:
         // where the film stands and how much of it is left have to be readable
         // without summoning the overlay first. Laid out left to right on purpose,
-        // so the length of the film sits in the physical left corner and what is
-        // left of it in the right one. The strip is thin and the captions small:
+        // so the elapsed time sits in the physical left corner and what is left
+        // of the film in the right one. The strip is thin and the captions small:
         // both are a hint over the picture, not a band across it.
         val progressFraction = if (duration > 0) {
             (currentPosition.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
@@ -1787,7 +1787,7 @@ fun VideoPlayerScreen(
 
                 Box(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = formatTime(duration),
+                        text = formatTime(currentPosition),
                         color = Color.White,
                         style = stripTimeStyle,
                         fontWeight = FontWeight.Bold,

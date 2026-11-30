@@ -80,88 +80,94 @@ fun FeaturedHeroCarousel(
         }
     }
 
+    // The two page arrows are the only way the banner moves on TV. They live in
+    // the panel, outside the pager, so pressing one never disposes the focused
+    // node and the remote stays where the user left it.
+    val previousPage: (() -> Unit)? = if (items.size > 1) {
+        {
+            scope.launch {
+                pagerState.animateScrollToPage(
+                    (pagerState.currentPage - 1 + items.size) % items.size,
+                    animationSpec = tween(400)
+                )
+            }
+        }
+    } else null
+    val nextPage: (() -> Unit)? = if (items.size > 1) {
+        {
+            scope.launch {
+                pagerState.animateScrollToPage(
+                    (pagerState.currentPage + 1) % items.size,
+                    animationSpec = tween(400)
+                )
+            }
+        }
+    } else null
+
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(heroHeight)
             .clip(RoundedCornerShape(20.dp))
     ) {
-        HorizontalPager(
-            state = pagerState,
-            modifier = Modifier.fillMaxSize(),
-            // With a remote the banner is walked with its own two arrows, so the
-            // pager must not take the side keys while a button is focused.
-            userScrollEnabled = !isTv
-        ) { page ->
-            val movie = items[page]
-
-            // Only the page on screen owns the requester: the pager composes
-            // neighbour pages, and two nodes sharing one FocusRequester is
-            // undefined. Pinning it to page 0 lost the remote whenever the
-            // banner had already advanced before the first payload landed.
-            val playFocusRequester =
-                if (page == pagerState.currentPage) initialFocusRequester else null
-
-            if (isTv) {
-                // TV keeps a split banner: the artwork fills the left half and
-                // the story moves to a panel beside it. The row follows the
-                // (RTL) reading order, so the panel is declared first and lands
-                // on the right.
-                Row(
+        if (isTv) {
+            // TV keeps a split banner: the story panel takes one half, the
+            // artwork the other. The row follows the (RTL) reading order, so
+            // the panel is declared first and lands on the right. Only the
+            // artwork pages inside the pager, so the panel and its arrows stay
+            // mounted while the banner changes underneath them.
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(CCloudColors.SurfaceDark)
+            ) {
+                HeroInfoPanel(
+                    movie = items[pagerState.currentPage],
+                    playFocusRequester = initialFocusRequester,
+                    onActionsFocusChange = { actionsFocused = it },
+                    titleMaxLines = 1,
+                    synopsisMaxLines = 0,
+                    onPlayClick = onPlayClick,
+                    onDetailsClick = onDetailsClick,
+                    onPreviousPage = previousPage,
+                    onNextPage = nextPage,
+                    // The panel is a half-height block beside the artwork, so
+                    // its content sits centred instead of sinking to the floor.
+                    centerContent = true,
                     modifier = Modifier
-                        .fillMaxSize()
-                        .background(CCloudColors.SurfaceDark)
-                ) {
-                    HeroInfoPanel(
-                        movie = movie,
-                        playFocusRequester = playFocusRequester,
-                        onActionsFocusChange = { actionsFocused = it },
-                        titleMaxLines = 1,
-                        synopsisMaxLines = 0,
-                        onPlayClick = onPlayClick,
-                        onDetailsClick = onDetailsClick,
-                        // The banner slides by its own two arrows; the D-pad never
-                        // changes the page while the remote rests on a button.
-                        onPreviousPage = if (items.size > 1) {
-                            {
-                                scope.launch {
-                                    pagerState.animateScrollToPage(
-                                        (pagerState.currentPage - 1 + items.size) % items.size,
-                                        animationSpec = tween(400)
-                                    )
-                                }
-                            }
-                        } else null,
-                        onNextPage = if (items.size > 1) {
-                            {
-                                scope.launch {
-                                    pagerState.animateScrollToPage(
-                                        (pagerState.currentPage + 1) % items.size,
-                                        animationSpec = tween(400)
-                                    )
-                                }
-                            }
-                        } else null,
-                        // The panel is a half-height block beside the artwork, so
-                        // its content sits centred instead of sinking to the floor.
-                        centerContent = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .padding(horizontal = 28.dp, vertical = 6.dp)
-                    )
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .padding(horizontal = 28.dp, vertical = 6.dp)
+                )
 
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    // No page is reachable by swiping or by the side keys of the
+                    // remote: the panel arrows are the only page controls.
+                    userScrollEnabled = false
+                ) { page ->
                     HeroArtwork(
-                        movie = movie,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
+                        movie = items[page],
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
-            } else {
+            }
+        } else {
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize()
+            ) { page ->
+                // Only the page on screen owns the requester: the pager composes
+                // neighbour pages, and two nodes sharing one FocusRequester is
+                // undefined. Pinning it to page 0 lost the remote whenever the
+                // banner had already advanced before the first payload landed.
                 HeroOverlayPage(
-                    movie = movie,
-                    playFocusRequester = playFocusRequester,
+                    movie = items[page],
+                    playFocusRequester =
+                        if (page == pagerState.currentPage) initialFocusRequester else null,
                     onActionsFocusChange = { actionsFocused = it },
                     onPlayClick = onPlayClick,
                     onDetailsClick = onDetailsClick
@@ -447,9 +453,14 @@ private fun HeroInfoPanel(
         Spacer(modifier = Modifier.height(10.dp))
 
         // The banner slides with these two arrows instead of the side keys of
-        // the remote, so they sit right above the play button.
+        // the remote, so they sit right above the play button. While one of
+        // them holds the focus the auto-advance pauses, so the artwork never
+        // changes under the remote.
         if (onPreviousPage != null && onNextPage != null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.onFocusChanged { onActionsFocusChange(it.hasFocus) },
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 HeroArrowButton(
                     icon = Icons.Filled.KeyboardArrowRight,
                     contentDescription = "بنر قبلی",
