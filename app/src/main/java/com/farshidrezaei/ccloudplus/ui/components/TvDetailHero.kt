@@ -10,6 +10,8 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -63,6 +65,7 @@ import com.farshidrezaei.ccloudplus.data.model.Genre
 // The banner takes this much of a ten-foot screen before the text starts.
 private const val TV_HERO_HEIGHT_RATIO = 0.64f
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TvDetailHero(
     title: String,
@@ -78,6 +81,8 @@ fun TvDetailHero(
     synopsis: String,
     aboutTitle: String,
     onBackClick: () -> Unit,
+    onGenreClick: (Genre) -> Unit,
+    onPersonClick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val pageColor = CCloudTheme.colors.background
@@ -95,11 +100,14 @@ fun TvDetailHero(
 
     // The banner takes over the specs the page used to hide behind a tab. What
     // it already shows on screen (year, score, running time, genres) is left
-    // out, and the director opens the line.
-    val specs = listOfNotNull(
-        director.takeIf { it.isNotBlank() }?.let { "کارگردان: $it" },
-        country.takeIf { it.isNotBlank() }?.let { "محصول: $it" }
-    ).joinToString("  •  ")
+    // out, and the director is a chip below rather than a line of text.
+    val specs = country.takeIf { it.isNotBlank() }?.let { "محصول: $it" }.orEmpty()
+
+    // The info sheet lists the cast as a single string; every name is its own
+    // pick here, so an actor opens a search without the viewer typing anything.
+    val castNames = remember(cast) {
+        cast.split(',', '،').map { it.trim() }.filter { it.isNotBlank() }
+    }
 
     Box(modifier = modifier.fillMaxWidth().heightIn(min = heroHeight)) {
         // The backdrop fills whatever the content needs instead of pinning the
@@ -278,35 +286,34 @@ fun TvDetailHero(
                                 }
                             }
 
+                            // Every tag is a way out of the page: a genre opens the
+                            // catalogue filtered by it, a name opens that name's search.
                             if (genres.isNotEmpty()) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    genres.take(3).forEach { genre ->
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(CCloudTheme.colors.surfaceCard)
-                                                .border(0.8.dp, CCloudTheme.colors.glassBorder, RoundedCornerShape(6.dp))
-                                                .padding(horizontal = 7.dp, vertical = 2.dp)
-                                        ) {
-                                            Text(
-                                                text = genre.title,
-                                                style = CCloudTypography.LabelSmall,
-                                                color = CCloudTheme.colors.textSecondary
-                                            )
-                                        }
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    genres.forEach { genre ->
+                                        HeroTagChip(text = genre.title) { onGenreClick(genre) }
                                     }
                                 }
                             }
 
-                            // The cast line sits right under the genres.
-                            if (cast.isNotBlank()) {
-                                Text(
-                                    text = "با بازی: $cast",
-                                    style = CCloudTypography.LabelSmall,
-                                    color = CCloudTheme.colors.textSecondary,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                            if (director.isNotBlank()) {
+                                HeroTagChip(text = "کارگردان: $director") {
+                                    onPersonClick(director)
+                                }
+                            }
+
+                            if (castNames.isNotEmpty()) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    castNames.forEach { name ->
+                                        HeroTagChip(text = name) { onPersonClick(name) }
+                                    }
+                                }
                             }
                         }
 
@@ -336,13 +343,17 @@ fun TvDetailHero(
                             style = CCloudTypography.TitleSmall.copy(fontWeight = FontWeight.Bold),
                             color = CCloudTheme.colors.textPrimary
                         )
-                        Text(
+                        // A long story stays six lines deep and hands the rest to
+                        // an "ادامه ..." pill, so the banner keeps its shape and the
+                        // actions under it stay on the first screen.
+                        ExpandableSynopsis(
                             text = synopsis,
                             style = CCloudTypography.BodyMedium,
                             // The photograph sits behind the words, so the story
                             // takes the strongest ink the theme has.
                             color = CCloudTheme.colors.textPrimary.copy(alpha = 0.9f),
-                            lineHeight = 20.sp
+                            lineHeight = 20.sp,
+                            pillToggle = true
                         )
                     }
                 } else {
@@ -350,6 +361,37 @@ fun TvDetailHero(
                 }
             }
         }
+    }
+}
+
+/**
+ * A pickable tag of the banner: a genre, a cast name, the director.
+ *
+ * The tag used to be decoration, so it kept the plain glass chip. Now each one
+ * is a way out of the page and has to answer the remote, which is what the glass
+ * box gives it: a focus ring, a scale and an activation.
+ */
+@Composable
+private fun HeroTagChip(
+    text: String,
+    onClick: () -> Unit
+) {
+    GlassBox(
+        shape = RoundedCornerShape(8.dp),
+        backgroundColor = CCloudTheme.colors.surfaceCard,
+        borderColor = CCloudTheme.colors.glassBorder,
+        borderWidth = 0.8.dp,
+        enableDpadFocus = true,
+        onClick = onClick
+    ) {
+        Text(
+            text = text,
+            style = CCloudTypography.LabelSmall.copy(fontSize = 12.sp),
+            color = CCloudTheme.colors.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+        )
     }
 }
 

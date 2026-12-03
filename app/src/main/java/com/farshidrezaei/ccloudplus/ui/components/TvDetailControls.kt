@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -212,10 +213,15 @@ fun TvQualityChip(
     label: String,
     onPlay: () -> Unit,
     onDownload: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // The row that appears after an episode is picked wants its first chip to
+    // hold the focus, so the caller has to be able to name it.
+    focusRequester: FocusRequester? = null
 ) {
     GlassBox(
-        modifier = modifier.height(46.dp),
+        modifier = modifier
+            .height(46.dp)
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
         shape = RoundedCornerShape(12.dp),
         backgroundColor = CCloudTheme.colors.surfaceCard,
         borderColor = CCloudTheme.colors.glassBorder,

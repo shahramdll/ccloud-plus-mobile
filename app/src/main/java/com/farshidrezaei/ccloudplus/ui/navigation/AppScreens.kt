@@ -1,5 +1,6 @@
 package com.farshidrezaei.ccloudplus.ui.navigation
 
+import android.net.Uri
 import androidx.annotation.StringRes
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -55,11 +56,45 @@ sealed class AppScreens(
         fun createRoute(section: MediaSection) = "series_section/${section.route}"
     }
 
+    /**
+     * Catalogue page reached by picking a genre tag on a detail page. The genre
+     * is applied to the very first request, so the list opens already filtered.
+     */
+    data object MoviesGenre : AppScreens(
+        route = "movies_genre/{genreId}",
+        resourceId = R.string.movies,
+        icon = Icons.Default.Movie
+    ) {
+        fun createRoute(genreId: Int) = "movies_genre/$genreId"
+    }
+
+    /** Series counterpart of [MoviesGenre]. */
+    data object SeriesGenre : AppScreens(
+        route = "series_genre/{genreId}",
+        resourceId = R.string.series,
+        icon = Icons.Default.Tv
+    ) {
+        fun createRoute(genreId: Int) = "series_genre/$genreId"
+    }
+
     data object Search : AppScreens(
         route = "search",
         resourceId = R.string.search,
         icon = Icons.Default.Search
     )
+
+    /**
+     * Search opened with a name taken from a detail page. Typing a person's name
+     * on a remote is miserable work, so the cast and director chips hand the
+     * query over ready-made and the results arrive without a keystroke.
+     */
+    data object SearchPerson : AppScreens(
+        route = "search_person/{query}",
+        resourceId = R.string.search,
+        icon = Icons.Default.Search
+    ) {
+        fun createRoute(query: String) = "search_person/${Uri.encode(query)}"
+    }
 
     data object Favorites : AppScreens(
         route = "favorites",
@@ -137,6 +172,9 @@ sealed class AppScreens(
             route == null -> null
             route.startsWith(MoviesSection.route.substringBefore('/')) -> Movies.route
             route.startsWith(SeriesSection.route.substringBefore('/')) -> Series.route
+            route.startsWith(MoviesGenre.route.substringBefore('/')) -> Movies.route
+            route.startsWith(SeriesGenre.route.substringBefore('/')) -> Series.route
+            route.startsWith(SearchPerson.route.substringBefore('/')) -> Search.route
             else -> route
         }
     }

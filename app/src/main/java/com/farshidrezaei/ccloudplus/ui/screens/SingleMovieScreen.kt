@@ -5,7 +5,6 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -47,8 +46,10 @@ import com.farshidrezaei.ccloudplus.core.utils.DownloadUtils
 import com.farshidrezaei.ccloudplus.core.utils.StorageUtils
 import com.farshidrezaei.ccloudplus.data.model.Movie
 import com.farshidrezaei.ccloudplus.data.model.Source
+import com.farshidrezaei.ccloudplus.data.model.Genre
 import com.farshidrezaei.ccloudplus.data.model.toFavoriteItem
 import com.farshidrezaei.ccloudplus.player.VideoPlayerActivity
+import com.farshidrezaei.ccloudplus.ui.components.ExpandableSynopsis
 import com.farshidrezaei.ccloudplus.ui.components.KeepInitialTvFocus
 import com.farshidrezaei.ccloudplus.ui.components.RequestInitialTvFocus
 import com.farshidrezaei.ccloudplus.ui.components.TvDetailAction
@@ -56,6 +57,8 @@ import com.farshidrezaei.ccloudplus.ui.components.TvDetailActions
 import com.farshidrezaei.ccloudplus.ui.components.TvDetailHero
 import com.farshidrezaei.ccloudplus.ui.components.TvInlinePill
 import com.farshidrezaei.ccloudplus.ui.components.TvQualityChip
+import com.farshidrezaei.ccloudplus.ui.components.TagChipRow
+import com.farshidrezaei.ccloudplus.ui.navigation.AppScreens
 
 private enum class MovieDetailTab(val title: String) {
     ABOUT("درباره فیلم"),
@@ -94,6 +97,14 @@ fun SingleMovieScreen(
                 MovieDetailContent(
                     movie = movie!!,
                     onBackClick = { navController.popBackStack() },
+                    // A tag on the page is a question to the catalogue: the genre
+                    // opens the filtered list, a name opens its search.
+                    onGenreClick = { genre ->
+                        navController.navigate(AppScreens.MoviesGenre.createRoute(genre.id))
+                    },
+                    onPersonClick = { name ->
+                        navController.navigate(AppScreens.SearchPerson.createRoute(name))
+                    },
                     onPlaySource = { source ->
                         val intent = Intent(context, VideoPlayerActivity::class.java).apply {
                             putExtra("video_url", source.url)
@@ -140,6 +151,8 @@ fun SingleMovieScreen(
 private fun MovieDetailContent(
     movie: Movie,
     onBackClick: () -> Unit,
+    onGenreClick: (Genre) -> Unit,
+    onPersonClick: (String) -> Unit,
     onPlaySource: (Source) -> Unit
 ) {
     val context = LocalContext.current
@@ -147,12 +160,17 @@ private fun MovieDetailContent(
     // The TV page is its own composition: the story sits beside the name, so its
     // sections and its actions are laid out differently from the phone.
     if (remember(context) { DeviceUtils.isTv(context) }) {
-        TvMovieDetailContent(movie = movie, onBackClick = onBackClick, onPlaySource = onPlaySource)
+        TvMovieDetailContent(
+            movie = movie,
+            onBackClick = onBackClick,
+            onGenreClick = onGenreClick,
+            onPersonClick = onPersonClick,
+            onPlaySource = onPlaySource
+        )
         return
     }
 
     var selectedTab by remember { mutableStateOf(MovieDetailTab.ABOUT) }
-    var isDescriptionExpanded by remember { mutableStateOf(false) }
     var isFavorite by remember { mutableStateOf(StorageUtils.isFavorite(context, movie.id, "movie")) }
 
     val defaultSource = remember(movie.sources) {
@@ -363,11 +381,14 @@ private fun MovieDetailContent(
                             modifier = Modifier.padding(top = 2.dp)
                         ) {
                             items(movie.genres) { genre ->
+                                // The pill is a filter, not a caption: it opens the
+                                // catalogue with this genre applied.
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(CCloudTheme.colors.surfaceCard)
                                         .border(0.8.dp, CCloudTheme.colors.glassBorder, RoundedCornerShape(8.dp))
+                                        .clickable { onGenreClick(genre) }
                                         .padding(horizontal = 8.dp, vertical = 3.dp)
                                 ) {
                                     Text(
@@ -538,6 +559,14 @@ private fun MovieDetailContent(
                 MovieDetailTab.ABOUT -> {
                     // The API bundles the metadata sheet with the story.
                     val synopsis = DescriptionUtils.synopsis(movie.description)
+                    // The same sheet credits the people, and on a phone their names
+                    // have to work as queries the way they do on the banner.
+                    val director = DescriptionUtils.director(movie.description)
+                    val castNames = DescriptionUtils.cast(movie.description)
+                        .split(',', '،')
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() }
+
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (synopsis.isNotBlank()) {
                             Box(
@@ -555,25 +584,55 @@ private fun MovieDetailContent(
                                         color = CCloudTheme.colors.textPrimary
                                     )
                                     Spacer(modifier = Modifier.height(8.dp))
-                                    Text(
+                                    // Six lines on the card, the rest behind an
+                                    // "ادامه ..." label.
+                                    ExpandableSynopsis(
                                         text = synopsis,
                                         style = CCloudTypography.BodyMedium,
-                                        color = CCloudTheme.colors.textSecondary,
-                                        maxLines = if (isDescriptionExpanded) Int.MAX_VALUE else 3,
-                                        overflow = TextOverflow.Ellipsis,
-                                        lineHeight = 22.sp,
-                                        modifier = Modifier.animateContentSize()
+                                        color = CCloudTheme.colors.textSecondary
                                     )
-                                    if (synopsis.length > 120) {
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        Text(
-                                            text = if (isDescriptionExpanded) "بستن متن" else "نمایش بیشتر...",
-                                            style = CCloudTypography.LabelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = CCloudColors.AccentRed,
-                                            modifier = Modifier.clickable {
-                                                isDescriptionExpanded = !isDescriptionExpanded
-                                            }
-                                        )
+                                }
+                            }
+                        }
+
+                        // Its own card, so the names stay reachable when a title
+                        // ships no story at all.
+                        if (director.isNotBlank() || castNames.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(CCloudTheme.colors.surfaceCard)
+                                    .border(1.dp, CCloudTheme.colors.glassBorder, RoundedCornerShape(14.dp))
+                                    .padding(16.dp)
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(
+                                        text = "کارگردان و بازیگران",
+                                        style = CCloudTypography.TitleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = CCloudTheme.colors.textPrimary
+                                    )
+
+                                    if (director.isNotBlank()) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(
+                                                text = "کارگردان",
+                                                style = CCloudTypography.LabelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = CCloudTheme.colors.textMuted
+                                            )
+                                            TagChipRow(labels = listOf(director), onPick = onPersonClick)
+                                        }
+                                    }
+
+                                    if (castNames.isNotEmpty()) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(
+                                                text = "بازیگران",
+                                                style = CCloudTypography.LabelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = CCloudTheme.colors.textMuted
+                                            )
+                                            TagChipRow(labels = castNames, onPick = onPersonClick)
+                                        }
                                     }
                                 }
                             }
@@ -763,6 +822,8 @@ private fun SpecRowCard(
 private fun TvMovieDetailContent(
     movie: Movie,
     onBackClick: () -> Unit,
+    onGenreClick: (Genre) -> Unit,
+    onPersonClick: (String) -> Unit,
     onPlaySource: (Source) -> Unit
 ) {
     val context = LocalContext.current
@@ -828,7 +889,9 @@ private fun TvMovieDetailContent(
             country = country,
             synopsis = synopsis,
             aboutTitle = MovieDetailTab.ABOUT.title,
-            onBackClick = onBackClick
+            onBackClick = onBackClick,
+            onGenreClick = onGenreClick,
+            onPersonClick = onPersonClick
         )
 
         Spacer(modifier = Modifier.height(20.dp))

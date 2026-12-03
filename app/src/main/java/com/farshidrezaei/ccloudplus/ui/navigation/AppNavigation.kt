@@ -86,6 +86,38 @@ fun AppNavigation(
             SearchScreen(navController = navController)
         }
 
+        composable(
+            route = AppScreens.MoviesGenre.route,
+            arguments = listOf(navArgument("genreId") { type = NavType.IntType })
+        ) { backStackEntry ->
+            MoviesScreen(
+                navController = navController,
+                initialSection = MediaSection.LATEST,
+                initialGenreId = backStackEntry.arguments?.getInt("genreId") ?: 0
+            )
+        }
+
+        composable(
+            route = AppScreens.SeriesGenre.route,
+            arguments = listOf(navArgument("genreId") { type = NavType.IntType })
+        ) { backStackEntry ->
+            SeriesScreen(
+                navController = navController,
+                initialSection = MediaSection.LATEST,
+                initialGenreId = backStackEntry.arguments?.getInt("genreId") ?: 0
+            )
+        }
+
+        composable(
+            route = AppScreens.SearchPerson.route,
+            arguments = listOf(navArgument("query") { type = NavType.StringType })
+        ) { backStackEntry ->
+            SearchScreen(
+                navController = navController,
+                initialQuery = backStackEntry.arguments?.getString("query").orEmpty()
+            )
+        }
+
         composable(AppScreens.Favorites.route) {
             FavoritesScreen(navController = navController)
         }

@@ -103,7 +103,8 @@ import com.farshidrezaei.ccloudplus.core.utils.StorageUtils
 @Composable
 fun SearchScreen(
     viewModel: SearchViewModel = viewModel(),
-    navController: NavController? = null
+    navController: NavController? = null,
+    initialQuery: String = ""
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
@@ -125,6 +126,15 @@ fun SearchScreen(
     // ViewModel keeps it in memory so removals redraw the strip immediately.
     LaunchedEffect(Unit) {
         viewModel.loadRecentSearches(context)
+    }
+
+    // A name picked on a detail page arrives with its query already written: the
+    // remote makes typing labour, so the search runs as the screen opens.
+    LaunchedEffect(initialQuery) {
+        if (initialQuery.isNotBlank() && viewModel.searchQuery != initialQuery) {
+            viewModel.updateSearchQuery(initialQuery)
+            viewModel.submitSearch(context)
+        }
     }
 
     // A focused text field is not enough on a remote: TV inputs (and any device

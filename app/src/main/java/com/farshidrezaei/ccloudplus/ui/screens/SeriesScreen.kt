@@ -53,7 +53,8 @@ private const val SECTION_MAX_AUTO_PAGES = 6
 @Composable
 fun SeriesScreen(
     navController: NavController,
-    initialSection: MediaSection = MediaSection.LATEST,
+    initialSection: MediaSection = MediaSection.LATEST_HOLLYWOOD,
+    initialGenreId: Int = 0,
     viewModel: SeriesViewModel = viewModel()
 ) {
     val context = LocalContext.current
@@ -90,8 +91,22 @@ fun SeriesScreen(
     val genres = viewModel.genres
 
     LaunchedEffect(Unit) {
-        if (initialSection != MediaSection.LATEST) {
+        if (!initialSection.usesCreatedFeed) {
             viewModel.selectFilterType(FilterType.BY_IMDB)
+        }
+        // A genre tag picked on a detail page arrives as the page's own filter,
+        // so the very first request already carries it.
+        if (initialGenreId != 0) {
+            viewModel.selectGenre(initialGenreId)
+        }
+    }
+
+    // Two chips name a server genre instead of a client slice: the catalogue
+    // endpoint can filter by it, so entering the chip hands its genre over.
+    LaunchedEffect(section) {
+        val owned = section.genreId
+        if (owned != null && viewModel.selectedGenreId != owned) {
+            viewModel.selectGenre(owned)
         }
     }
 
@@ -204,10 +219,17 @@ fun SeriesScreen(
                                 selected = section,
                                 enableDpadFocus = isTv,
                                 onSelect = { next ->
+                                    val previous = section
                                     sectionRoute = next.route
                                     viewModel.selectFilterType(
-                                        if (next == MediaSection.LATEST) FilterType.DEFAULT else FilterType.BY_IMDB
+                                        if (next.usesCreatedFeed) FilterType.DEFAULT else FilterType.BY_IMDB
                                     )
+                                    // A genre chip owns the filter only while it is
+                                    // selected: leaving it gives the choice back, an
+                                    // ordinary chip keeps what the viewer picked.
+                                    if (previous.genreId != null || next.genreId != null) {
+                                        viewModel.selectGenre(next.genreId ?: 0)
+                                    }
                                 },
                                 modifier = Modifier.padding(vertical = 4.dp)
                             )

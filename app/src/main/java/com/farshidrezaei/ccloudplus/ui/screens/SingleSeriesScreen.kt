@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
 import com.farshidrezaei.ccloudplus.R
 import com.farshidrezaei.ccloudplus.core.theme.CCloudColors
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTheme
@@ -50,11 +51,13 @@ import com.farshidrezaei.ccloudplus.core.utils.DeviceUtils
 import com.farshidrezaei.ccloudplus.core.utils.DownloadUtils
 import com.farshidrezaei.ccloudplus.core.utils.StorageUtils
 import com.farshidrezaei.ccloudplus.data.model.Episode
+import com.farshidrezaei.ccloudplus.data.model.Genre
 import com.farshidrezaei.ccloudplus.data.model.Season
 import com.farshidrezaei.ccloudplus.data.model.Series
 import com.farshidrezaei.ccloudplus.data.model.Source
 import com.farshidrezaei.ccloudplus.data.model.toFavoriteItem
 import com.farshidrezaei.ccloudplus.player.VideoPlayerActivity
+import com.farshidrezaei.ccloudplus.ui.components.ExpandableSynopsis
 import com.farshidrezaei.ccloudplus.ui.components.KeepInitialTvFocus
 import com.farshidrezaei.ccloudplus.ui.components.RequestInitialTvFocus
 import com.farshidrezaei.ccloudplus.ui.components.TvDetailAction
@@ -62,6 +65,9 @@ import com.farshidrezaei.ccloudplus.ui.components.TvDetailActions
 import com.farshidrezaei.ccloudplus.ui.components.TvDetailHero
 import com.farshidrezaei.ccloudplus.ui.components.TvDetailTabStrip
 import com.farshidrezaei.ccloudplus.ui.components.TvEpisodeGrid
+import com.farshidrezaei.ccloudplus.ui.components.TvQualityChip
+import com.farshidrezaei.ccloudplus.ui.components.TagChipRow
+import com.farshidrezaei.ccloudplus.ui.navigation.AppScreens
 import com.farshidrezaei.ccloudplus.ui.viewmodel.SeasonsViewModel
 
 private enum class SeriesDetailTab(val title: String) {
@@ -105,6 +111,14 @@ fun SingleSeriesScreen(
                     seasons = seasonsViewModel.seasons,
                     isSeasonsLoading = seasonsViewModel.isLoading,
                     onBackClick = { navController.popBackStack() },
+                    // A tag on the page is a question to the catalogue: the genre
+                    // opens the filtered list, a name opens its search.
+                    onGenreClick = { genre ->
+                        navController.navigate(AppScreens.SeriesGenre.createRoute(genre.id))
+                    },
+                    onPersonClick = { name ->
+                        navController.navigate(AppScreens.SearchPerson.createRoute(name))
+                    },
                     onPlayEpisode = { episode, source ->
                         // The top bar names the season and the part, and the player
                         // walks to the neighbours on its own, so the whole series
@@ -175,6 +189,8 @@ private fun SeriesDetailContent(
     seasons: List<Season>,
     isSeasonsLoading: Boolean,
     onBackClick: () -> Unit,
+    onGenreClick: (Genre) -> Unit,
+    onPersonClick: (String) -> Unit,
     onPlayEpisode: (Episode, Source) -> Unit
 ) {
     val context = LocalContext.current
@@ -188,6 +204,8 @@ private fun SeriesDetailContent(
             seasons = seasons,
             isSeasonsLoading = isSeasonsLoading,
             onBackClick = onBackClick,
+            onGenreClick = onGenreClick,
+            onPersonClick = onPersonClick,
             onPlayEpisode = onPlayEpisode
         )
         return
@@ -404,11 +422,14 @@ private fun SeriesDetailContent(
                             modifier = Modifier.padding(top = 2.dp)
                         ) {
                             items(series.genres) { genre ->
+                                // The pill is a filter, not a caption: it opens the
+                                // catalogue with this genre applied.
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(6.dp))
                                         .background(CCloudTheme.colors.surfaceCard)
                                         .border(0.8.dp, CCloudColors.GlassBorder, RoundedCornerShape(6.dp))
+                                        .clickable { onGenreClick(genre) }
                                         .padding(horizontal = 7.dp, vertical = 2.dp)
                                 ) {
                                     Text(
@@ -514,7 +535,7 @@ private fun SeriesDetailContent(
                 )
             }
             SeriesDetailTab.ABOUT -> {
-                AboutTabContent(series = series)
+                AboutTabContent(series = series, onPersonClick = onPersonClick)
             }
             SeriesDetailTab.SPECS -> {
                 SpecsTabContent(series = series)
@@ -573,6 +594,12 @@ private fun EpisodesTabContent(
         }
 
         val currentSeason = seasons.getOrNull(selectedSeasonIndex) ?: seasons.first()
+
+        // TV: an episode that carries more than one stream parks here, so the
+        // qualities hidden behind its first source stay reachable.
+        var pickedEpisode by remember { mutableStateOf<Episode?>(null) }
+        val qualityFocus = remember { FocusRequester() }
+        LaunchedEffect(selectedSeasonIndex, currentSeason.id) { pickedEpisode = null }
 
         // Season Selector Dropdown
         Box(modifier = Modifier.fillMaxWidth()) {
@@ -653,9 +680,23 @@ private fun EpisodesTabContent(
             TvEpisodeGrid(
                 episodes = currentSeason.episodes,
                 onPlay = { episode ->
-                    episode.sources.firstOrNull()?.let { onPlayEpisode(episode, it) }
+                    // A single stream needs no choice; anything more is offered
+                    // as a quality row instead of playing the first hit.
+                    if (episode.sources.size > 1) {
+                        pickedEpisode = episode
+                    } else {
+                        episode.sources.firstOrNull()?.let { onPlayEpisode(episode, it) }
+                    }
                 }
             )
+
+            pickedEpisode?.let { episode ->
+                TvEpisodeQualities(
+                    episode = episode,
+                    focusRequester = qualityFocus,
+                    onPlay = { source -> onPlayEpisode(episode, source) }
+                )
+            }
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 currentSeason.episodes.forEach { episode ->
@@ -664,6 +705,68 @@ private fun EpisodesTabContent(
                         onPlay = { source -> onPlayEpisode(episode, source) }
                     )
                 }
+            }
+        }
+    }
+}
+
+/** Source types the API uses for "nothing worth showing next to a resolution". */
+private val HIDDEN_SOURCE_TYPES = setOf("", "-", "null", "unknown", "نامشخص")
+
+/** A quality caption: the resolution, and what the stream is when that adds anything. */
+private fun sourceLabel(source: Source): String {
+    val quality = source.quality.trim().ifBlank { "کیفیت استاندارد" }
+    val type = source.type.trim().lowercase()
+    return if (type in HIDDEN_SOURCE_TYPES) quality else "$quality • $type"
+}
+
+/**
+ * Every stream of the episode the remote just picked.
+ *
+ * The grid hands playback the first source of an episode, which hides the rest
+ * of the qualities a title ships with (480, 720, 1080, dubbed). They are laid
+ * out below the grid as the same compact chips the movie page uses, and the
+ * focus moves onto the first one so the row is usable without hunting for it.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TvEpisodeQualities(
+    episode: Episode,
+    focusRequester: FocusRequester,
+    onPlay: (Source) -> Unit
+) {
+    val context = LocalContext.current
+
+    LaunchedEffect(episode.id) {
+        // The chips are composed together with this block, so the node needs a
+        // moment before it can hold the focus.
+        delay(150)
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = "کیفیت‌های پخش ${episode.title}",
+            style = CCloudTypography.LabelSmall.copy(fontWeight = FontWeight.Bold),
+            color = CCloudTheme.colors.textMuted
+        )
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            episode.sources.forEachIndexed { index, source ->
+                TvQualityChip(
+                    label = sourceLabel(source),
+                    onPlay = { onPlay(source) },
+                    onDownload = { DownloadUtils.openUrl(context, source.url) },
+                    focusRequester = if (index == 0) focusRequester else null
+                )
             }
         }
     }
@@ -882,7 +985,19 @@ private fun EpisodeGlassCard(
 }
 
 @Composable
-private fun AboutTabContent(series: Series, contentPadding: Dp = 20.dp) {
+private fun AboutTabContent(
+    series: Series,
+    onPersonClick: (String) -> Unit,
+    contentPadding: Dp = 20.dp
+) {
+    // The info sheet credits the people next to the story, and their names work
+    // as queries: picking one opens a search nobody had to type.
+    val director = DescriptionUtils.director(series.description)
+    val castNames = DescriptionUtils.cast(series.description)
+        .split(',', '،')
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -908,12 +1023,54 @@ private fun AboutTabContent(series: Series, contentPadding: Dp = 20.dp) {
 
             val synopsis = DescriptionUtils.synopsis(series.description)
                 .ifBlank { "خلاصه‌ای برای این سریال ثبت نشده است." }
-            Text(
+            // Six lines on the card, the rest behind an "ادامه ..." label.
+            ExpandableSynopsis(
                 text = synopsis,
                 style = CCloudTypography.BodyMedium,
-                color = CCloudTheme.colors.textSecondary,
-                lineHeight = 22.sp
+                color = CCloudTheme.colors.textSecondary
             )
+        }
+
+        if (director.isNotBlank() || castNames.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(CCloudTheme.colors.surfaceCard)
+                    .border(1.dp, CCloudColors.GlassBorder, RoundedCornerShape(14.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "کارگردان و بازیگران",
+                    style = CCloudTypography.TitleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = CCloudTheme.colors.textPrimary
+                )
+
+                if (director.isNotBlank()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "کارگردان",
+                            style = CCloudTypography.LabelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = CCloudTheme.colors.textMuted
+                        )
+                        TagChipRow(labels = listOf(director), onPick = onPersonClick)
+                    }
+                }
+
+                if (castNames.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "بازیگران",
+                            style = CCloudTypography.LabelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = CCloudTheme.colors.textMuted
+                        )
+                        TagChipRow(labels = castNames, onPick = onPersonClick)
+                    }
+                }
+            }
         }
     }
 }
@@ -982,6 +1139,8 @@ private fun TvSeriesDetailContent(
     seasons: List<Season>,
     isSeasonsLoading: Boolean,
     onBackClick: () -> Unit,
+    onGenreClick: (Genre) -> Unit,
+    onPersonClick: (String) -> Unit,
     onPlayEpisode: (Episode, Source) -> Unit
 ) {
     val context = LocalContext.current
@@ -1051,7 +1210,9 @@ private fun TvSeriesDetailContent(
             country = country,
             synopsis = synopsis,
             aboutTitle = SeriesDetailTab.ABOUT.title,
-            onBackClick = onBackClick
+            onBackClick = onBackClick,
+            onGenreClick = onGenreClick,
+            onPersonClick = onPersonClick
         )
 
         Spacer(modifier = Modifier.height(20.dp))
@@ -1108,7 +1269,11 @@ private fun TvSeriesDetailContent(
             )
 
             // Only reachable when the hero had no story to show.
-            SeriesDetailTab.ABOUT -> AboutTabContent(series = series, contentPadding = 32.dp)
+            SeriesDetailTab.ABOUT -> AboutTabContent(
+                series = series,
+                onPersonClick = onPersonClick,
+                contentPadding = 32.dp
+            )
 
             // The specs are part of the banner now, so this tab is never offered.
             SeriesDetailTab.SPECS -> Unit

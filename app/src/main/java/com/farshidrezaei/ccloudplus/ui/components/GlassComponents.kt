@@ -8,12 +8,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -26,9 +30,13 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.farshidrezaei.ccloudplus.core.theme.CCloudColors
+import com.farshidrezaei.ccloudplus.core.theme.CCloudTheme
+import com.farshidrezaei.ccloudplus.core.theme.CCloudTypography
 
 @Composable
 fun GlassBox(
@@ -188,6 +196,48 @@ fun GlassButton(
                         color = contentColor
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * A wrapped row of pickable tags: genres, cast names, the director.
+ *
+ * A name on a detail page used to be a caption nobody could answer to. Each one
+ * is a query instead, so picking it opens the catalogue or the search filtered
+ * by that label.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun TagChipRow(
+    labels: List<String>,
+    onPick: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (labels.isEmpty()) return
+
+    FlowRow(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        labels.forEach { label ->
+            GlassBox(
+                shape = RoundedCornerShape(8.dp),
+                backgroundColor = CCloudTheme.colors.surfaceCard,
+                borderColor = CCloudTheme.colors.glassBorder,
+                borderWidth = 0.8.dp,
+                onClick = { onPick(label) }
+            ) {
+                Text(
+                    text = label,
+                    style = CCloudTypography.LabelSmall.copy(fontSize = 12.sp),
+                    color = CCloudTheme.colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                )
             }
         }
     }

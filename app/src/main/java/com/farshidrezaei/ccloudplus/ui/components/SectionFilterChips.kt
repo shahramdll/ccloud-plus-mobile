@@ -17,6 +17,7 @@ import com.farshidrezaei.ccloudplus.data.model.MediaSection
 /** Short chip caption; the catalogue header carries the longer title. */
 fun MediaSection.chipLabel(): String = when (this) {
     MediaSection.LATEST -> "جدیدترین"
+    MediaSection.LATEST_HOLLYWOOD -> "جدیدترین هالیوود"
     MediaSection.TOP -> "برترین"
     MediaSection.HOLLYWOOD -> "هالیوود"
     MediaSection.INDIA -> "هند"
@@ -27,14 +28,22 @@ fun MediaSection.chipLabel(): String = when (this) {
     MediaSection.JAPAN -> "ژاپن"
     MediaSection.IRAN -> "ایران"
     MediaSection.ANIMATION -> "انیمیشن+انیمه"
+    MediaSection.ENGLISH_COURSE -> "آموزش زبان انگلیسی"
+    MediaSection.ENGLISH_SUBTITLES -> "زیرنویس انگلیسی"
 }
 
 /** Page heading, e.g. "فیلم‌های هند" or "برترین سریال‌ها". */
 fun MediaSection.screenTitle(series: Boolean): String = when (this) {
     MediaSection.LATEST -> if (series) "سریال‌ها" else "فیلم‌ها"
+    // One shared heading: it names the slice, not the media, and reads the same
+    // way on both pages.
+    MediaSection.LATEST_HOLLYWOOD -> "جدیدترین‌های هالیوود"
     MediaSection.TOP -> if (series) "برترین سریال‌ها" else "برترین فیلم‌ها"
     // One shared heading: the slice holds both animation and anime.
     MediaSection.ANIMATION -> "انیمیشن و انیمه"
+    // A collection rather than an origin, so the media name reads oddly before it.
+    MediaSection.ENGLISH_COURSE -> "آموزش زبان انگلیسی"
+    MediaSection.ENGLISH_SUBTITLES -> if (series) "سریال‌های زیرنویس انگلیسی" else "فیلم‌های زیرنویس انگلیسی"
     else -> (if (series) "سریال‌های " else "فیلم‌های ") + chipLabel()
 }
 

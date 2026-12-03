@@ -55,7 +55,8 @@ private const val SECTION_MAX_AUTO_PAGES = 6
 @Composable
 fun MoviesScreen(
     navController: NavController,
-    initialSection: MediaSection = MediaSection.LATEST,
+    initialSection: MediaSection = MediaSection.LATEST_HOLLYWOOD,
+    initialGenreId: Int = 0,
     viewModel: MoviesViewModel = viewModel()
 ) {
     val context = LocalContext.current
@@ -66,7 +67,7 @@ fun MoviesScreen(
 
     // The chip row is the Home shelf's filter made visible: a page opened from
     // a shelf starts on that shelf's chip, and every chip asks for its own feed
-    // ("جدیدترین" = /created/, every other chip = /imdb/).
+    // (the newest-first chips = /created/, every other chip = /imdb/).
     var sectionRoute by rememberSaveable { mutableStateOf(initialSection.route) }
     val section = MediaSection.fromRoute(sectionRoute)
 
@@ -93,8 +94,22 @@ fun MoviesScreen(
     val genres = viewModel.genres
 
     LaunchedEffect(Unit) {
-        if (initialSection != MediaSection.LATEST) {
+        if (!initialSection.usesCreatedFeed) {
             viewModel.selectFilterType(FilterType.BY_IMDB)
+        }
+        // A genre tag picked on a detail page arrives as the page's own filter,
+        // so the very first request already carries it.
+        if (initialGenreId != 0) {
+            viewModel.selectGenre(initialGenreId)
+        }
+    }
+
+    // Two chips name a server genre instead of a client slice: the catalogue
+    // endpoint can filter by it, so entering the chip hands its genre over.
+    LaunchedEffect(section) {
+        val owned = section.genreId
+        if (owned != null && viewModel.selectedGenreId != owned) {
+            viewModel.selectGenre(owned)
         }
     }
 
@@ -210,10 +225,17 @@ fun MoviesScreen(
                                 selected = section,
                                 enableDpadFocus = isTv,
                                 onSelect = { next ->
+                                    val previous = section
                                     sectionRoute = next.route
                                     viewModel.selectFilterType(
-                                        if (next == MediaSection.LATEST) FilterType.DEFAULT else FilterType.BY_IMDB
+                                        if (next.usesCreatedFeed) FilterType.DEFAULT else FilterType.BY_IMDB
                                     )
+                                    // A genre chip owns the filter only while it is
+                                    // selected: leaving it gives the choice back, an
+                                    // ordinary chip keeps what the viewer picked.
+                                    if (previous.genreId != null || next.genreId != null) {
+                                        viewModel.selectGenre(next.genreId ?: 0)
+                                    }
                                 },
                                 modifier = Modifier.padding(vertical = 4.dp)
                             )
