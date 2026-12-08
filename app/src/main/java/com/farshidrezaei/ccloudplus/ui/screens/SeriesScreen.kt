@@ -31,6 +31,7 @@ import com.farshidrezaei.ccloudplus.core.theme.CCloudColors
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTheme
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTypography
 import com.farshidrezaei.ccloudplus.core.theme.TvDimens
+import com.farshidrezaei.ccloudplus.core.theme.tvGridCells
 import com.farshidrezaei.ccloudplus.core.utils.DeviceUtils
 import com.farshidrezaei.ccloudplus.core.utils.StorageUtils
 import com.farshidrezaei.ccloudplus.core.utils.inSection
@@ -149,10 +150,9 @@ fun SeriesScreen(
 
     val headerTitle = section.screenTitle(series = true)
 
-    // 3 columns on mobile, 6 columns on TV (matches Image 3 benchmark)
-    val gridColumns = remember(isTv) {
-        if (isTv) GridCells.Fixed(TvDimens.GridColumns) else GridCells.Fixed(3)
-    }
+    // Three columns on a phone; on a TV the grid is measured, so a series poster
+    // matches the shelf cards of Home on any set.
+    val gridColumns = if (isTv) tvGridCells(TvDimens.Overscan) else GridCells.Fixed(3)
 
     // Keeps the poster that had focus, so coming back from a detail screen does
     // not drop the user at the top of the grid.

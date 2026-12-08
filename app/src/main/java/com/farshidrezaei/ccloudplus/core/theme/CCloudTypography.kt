@@ -2,12 +2,13 @@ package com.farshidrezaei.ccloudplus.core.theme
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 object CCloudTypography {
-    private val defaultFontFamily = FontFamily.Default
+    // One face for the whole interface, named once here so no style has to
+    // remember it.
+    private val defaultFontFamily = FontManager.appFontFamily
 
     val HeroTitle = TextStyle(
         fontFamily = defaultFontFamily,

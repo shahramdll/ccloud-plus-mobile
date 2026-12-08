@@ -32,6 +32,7 @@ import com.farshidrezaei.ccloudplus.core.theme.CCloudColors
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTheme
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTypography
 import com.farshidrezaei.ccloudplus.core.theme.TvDimens
+import com.farshidrezaei.ccloudplus.core.theme.tvGridCells
 import com.farshidrezaei.ccloudplus.core.utils.DeviceUtils
 import com.farshidrezaei.ccloudplus.core.utils.StorageUtils
 import com.farshidrezaei.ccloudplus.data.model.FilterType
@@ -70,9 +71,9 @@ fun CountryScreen(
     var showFilterMenu by remember { mutableStateOf(false) }
     var selectedPosterForAction by remember { mutableStateOf<Poster?>(null) }
 
-    val gridColumns = remember(isTv) {
-        if (isTv) GridCells.Fixed(TvDimens.GridColumns) else GridCells.Fixed(3)
-    }
+    // The country grid is the same MediaCard as every other catalogue, so it keeps
+    // the same measured cells as well.
+    val gridColumns = if (isTv) tvGridCells(TvDimens.Overscan) else GridCells.Fixed(3)
 
     // Restores the poster that had focus when the user comes back from a detail page.
     var focusedIndex by rememberSaveable { mutableIntStateOf(0) }

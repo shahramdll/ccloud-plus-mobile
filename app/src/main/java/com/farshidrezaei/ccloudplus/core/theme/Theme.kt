@@ -72,6 +72,10 @@ fun CCloudTheme(
     CompositionLocalProvider(LocalCCloudColors provides palette) {
         MaterialTheme(
             colorScheme = colorScheme,
+            // The app's own styles carry Vazirmatn, but Material3 components read
+            // their own scale, so a dialog or a dropdown was left in the system
+            // face beside a Persian screen.
+            typography = Typography,
             content = content
         )
     }

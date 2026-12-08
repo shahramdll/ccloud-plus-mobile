@@ -12,4 +12,8 @@ import com.farshidrezaei.ccloudplus.data.model.FilterType
  */
 class TopMoviesViewModel : MoviesViewModel() {
     override val initialFilterType: FilterType get() = FilterType.BY_IMDB
+
+    // Home shows no genre filter, so this instance keeps the request off its
+    // start-up path.
+    override val wantsGenres: Boolean get() = false
 }

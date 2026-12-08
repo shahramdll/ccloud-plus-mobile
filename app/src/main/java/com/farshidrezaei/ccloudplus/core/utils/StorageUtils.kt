@@ -2,6 +2,7 @@ package com.farshidrezaei.ccloudplus.core.utils
 
 import android.content.Context
 import android.util.Log
+import com.farshidrezaei.ccloudplus.data.model.ContinueWatchingItem
 import com.farshidrezaei.ccloudplus.data.model.FavoriteGroup
 import com.farshidrezaei.ccloudplus.data.model.FavoriteItem
 import com.farshidrezaei.ccloudplus.data.model.Movie
@@ -21,11 +22,22 @@ object StorageUtils {
     private const val RECENT_SEARCHES_FILE = "recent_searches.json"
     private const val RECENT_SEARCHES_LIMIT = 12
     private const val TV_MODE_FILE = "tv_mode_override.json"
+    private const val CONTINUE_WATCHING_FILE = "continue_watching.json"
+    private const val CONTINUE_WATCHING_LIMIT = 20
+
+    // How much of the runtime counts as having seen a title through.
+    private const val FINISHED_PROGRESS_RATIO = 0.95f
 
     // Caption style files written by an older build can carry fields that no
     // longer exist (the sync offset became a per-film value); they must still
     // load instead of falling back to the defaults.
     private val subtitleJson = Json { ignoreUnknownKeys = true }
+
+    // The continue watching row is written by the player and read back by the
+    // catalogue pages. A strict decode throws on a field this build does not
+    // know, the row then reads as empty and the very next save writes a file
+    // holding one item, so everything else silently leaves the row.
+    private val continueJson = Json { ignoreUnknownKeys = true }
     
     // Favorites functions - using a single JSON file for all favorites
     fun saveFavorite(context: Context, favorite: FavoriteItem) {
@@ -633,16 +645,22 @@ object StorageUtils {
         episodeNumber: Int = 0
     ) {
         if (durationMs <= 0 || positionMs < 5000) return
-        // If finished > 95%, remove from continue watching
-        if (positionMs.toFloat() / durationMs.toFloat() >= 0.95f) {
-            removeContinueWatching(context, id, type)
-            return
-        }
+        val finished = positionMs.toFloat() / durationMs.toFloat() >= FINISHED_PROGRESS_RATIO
 
         try {
             val items = getContinueWatchingList(context).toMutableList()
             items.removeAll { it.id == id && it.type == type }
-            val item = com.farshidrezaei.ccloudplus.data.model.ContinueWatchingItem(
+
+            // A film whose end was reached has nothing left to continue, so it
+            // leaves the row. A series keeps its place: one part ending is not
+            // the show ending, and a viewer in his third episode of a long
+            // series would lose the whole show because he finished that part.
+            if (finished && type != "series") {
+                writeContinueWatching(context, items)
+                return
+            }
+
+            val item = ContinueWatchingItem(
                 id = id,
                 type = type,
                 title = title,
@@ -658,23 +676,28 @@ object StorageUtils {
                 timestamp = System.currentTimeMillis()
             )
             items.add(0, item)
-            val jsonString = Json.encodeToString(items.take(20))
-            File(context.filesDir, "continue_watching.json").writeText(jsonString)
+            writeContinueWatching(context, items.take(CONTINUE_WATCHING_LIMIT))
         } catch (e: Exception) {
             Log.e(TAG, "Error saving continue watching", e)
         }
     }
 
-    fun getContinueWatchingList(context: Context): List<com.farshidrezaei.ccloudplus.data.model.ContinueWatchingItem> {
+    /** Stores the row in the order it was handed over, newest first. */
+    private fun writeContinueWatching(context: Context, items: List<ContinueWatchingItem>) {
+        File(context.filesDir, CONTINUE_WATCHING_FILE).writeText(continueJson.encodeToString(items))
+    }
+
+    fun getContinueWatchingList(context: Context): List<ContinueWatchingItem> {
         return try {
-            val file = File(context.filesDir, "continue_watching.json")
+            val file = File(context.filesDir, CONTINUE_WATCHING_FILE)
             if (file.exists()) {
                 val jsonString = file.readText()
-                Json.decodeFromString<List<com.farshidrezaei.ccloudplus.data.model.ContinueWatchingItem>>(jsonString)
+                continueJson.decodeFromString<List<ContinueWatchingItem>>(jsonString)
             } else {
                 emptyList()
             }
         } catch (e: Exception) {
+            Log.e(TAG, "Error loading continue watching", e)
             emptyList()
         }
     }
@@ -705,8 +728,7 @@ object StorageUtils {
         try {
             val items = getContinueWatchingList(context).toMutableList()
             items.removeAll { it.id == id && it.type == type }
-            val jsonString = Json.encodeToString(items)
-            File(context.filesDir, "continue_watching.json").writeText(jsonString)
+            writeContinueWatching(context, items)
         } catch (e: Exception) {
             Log.e(TAG, "Error removing continue watching", e)
         }
@@ -718,7 +740,7 @@ object StorageUtils {
      */
     fun clearContinueWatching(context: Context) {
         try {
-            val file = File(context.filesDir, "continue_watching.json")
+            val file = File(context.filesDir, CONTINUE_WATCHING_FILE)
             if (file.exists()) {
                 file.delete()
             }

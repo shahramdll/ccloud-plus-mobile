@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.compose.rememberAsyncImagePainter
+import coil.request.ImageRequest
 import com.farshidrezaei.ccloudplus.core.config.AppConstants
 import com.farshidrezaei.ccloudplus.core.theme.CCloudColors
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTypography
@@ -47,6 +48,13 @@ import com.farshidrezaei.ccloudplus.core.utils.DeviceUtils
 import com.farshidrezaei.ccloudplus.data.model.Movie
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/**
+ * Long edge, in pixels, of the banner backdrop. It is only ever read scaled up
+ * behind the poster card, so a thumbnail is all the detail it needs; at this size
+ * the upscale itself reads as a soft blur instead of showing blocks.
+ */
+private const val BACKDROP_THUMBNAIL_PX = 128
 
 @Composable
 fun FeaturedHeroCarousel(
@@ -203,37 +211,51 @@ fun FeaturedHeroCarousel(
  *
  * The card keeps the artwork's own ratio and is only scaled down until it fits
  * the space it gets, so the whole poster stays visible instead of being cut by
- * the carousel. The still sits blurred behind it, so the half never looks
- * empty on a poster that is narrower than the banner.
+ * the carousel. A soft copy of the same still sits behind it, so the half never
+ * looks empty on a poster that is narrower than the banner.
  */
 @Composable
 private fun HeroArtwork(
     movie: Movie,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+
     // The poster carries the whole artwork (title, credits), the still is only
     // a fallback when a title has no poster at all.
     val poster = movie.image.ifBlank { movie.cover }
     val painter = rememberAsyncImagePainter(model = poster)
     val intrinsic = painter.intrinsicSize
 
+    // A thumbnail of the same artwork stands behind the card. A real blur is a
+    // RenderEffect pass over the whole banner half on every frame, which is the
+    // heaviest thing Home does on a TV box; decoding the poster at thumbnail
+    // size and scaling it up gives the same soft wash, because the upscale is
+    // already interpolated, and it carries a few hundred pixels instead of a
+    // full-frame bitmap.
+    val backdropModel = remember(poster) {
+        ImageRequest.Builder(context)
+            .data(poster)
+            .size(BACKDROP_THUMBNAIL_PX)
+            .build()
+    }
+
     BoxWithConstraints(
         modifier = modifier,
         contentAlignment = Alignment.Center
     ) {
-        // The blur runs edge to edge so no empty frame shows around the half;
-        // only the poster keeps an inset. It is scaled past the edges so the
-        // soft rim of the blur never darkens the frame.
+        // The backdrop runs edge to edge so no empty frame shows around the half;
+        // only the poster keeps an inset. It is scaled past the edges so the soft
+        // rim of the upscale never darkens the frame.
         AsyncImage(
-            model = poster,
+            model = backdropModel,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
-                .blur(28.dp)
                 .graphicsLayer {
-                    scaleX = 1.15f
-                    scaleY = 1.15f
+                    scaleX = 1.18f
+                    scaleY = 1.18f
                 }
         )
 

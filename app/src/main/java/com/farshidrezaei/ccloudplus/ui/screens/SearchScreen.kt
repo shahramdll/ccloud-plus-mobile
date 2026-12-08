@@ -88,6 +88,7 @@ import com.farshidrezaei.ccloudplus.core.theme.CCloudColors
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTheme
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTypography
 import com.farshidrezaei.ccloudplus.core.theme.TvDimens
+import com.farshidrezaei.ccloudplus.core.theme.tvGridCells
 import com.farshidrezaei.ccloudplus.ui.components.MediaCard
 import com.farshidrezaei.ccloudplus.ui.components.GlassBox
 import com.farshidrezaei.ccloudplus.ui.components.GlassButton
@@ -596,9 +597,10 @@ fun SearchResultsGrid(
     context: Context
 ) {
     val isTv = remember { DeviceUtils.isTv(context) }
-    val gridColumns = remember(isTv) {
-        if (isTv) GridCells.Fixed(TvDimens.GridColumns) else GridCells.Adaptive(minSize = 150.dp)
-    }
+    // The result grid is measured on a TV like every other catalogue; a phone
+    // keeps the adaptive 150dp tiles.
+    val gridColumns = if (isTv) tvGridCells(TvDimens.Overscan, spacing = 12.dp)
+    else GridCells.Adaptive(minSize = 150.dp)
 
     LazyVerticalGrid(
         columns = gridColumns,

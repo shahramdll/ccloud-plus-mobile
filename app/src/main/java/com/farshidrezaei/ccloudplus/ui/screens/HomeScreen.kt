@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -40,6 +41,7 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -78,10 +80,17 @@ import com.farshidrezaei.ccloudplus.ui.viewmodel.MoviesViewModel
 import com.farshidrezaei.ccloudplus.ui.viewmodel.SeriesViewModel
 import com.farshidrezaei.ccloudplus.ui.viewmodel.TopMoviesViewModel
 import com.farshidrezaei.ccloudplus.ui.viewmodel.TopSeriesViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 // Ranked shelves read two pages of the rating feed: three rows of ten cannot be
 // filled from a single page without repeating posters.
 private const val HOME_RANKED_PAGES = 2
+
+// Index the ranked shelves start at: top bar, banner, continue watching, then the
+// newest rows. Reaching that far down is what asks for the second rating page.
+private const val HOME_RANKED_SHELF_TRIGGER = 3
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -101,19 +110,27 @@ fun HomeScreen(
     val isLoading = moviesViewModel.isLoading && seriesViewModel.isLoading
     val error = moviesViewModel.error ?: seriesViewModel.error
 
+    // Page two of the rating feed only feeds the ranked shelves, which sit at the
+    // far end of the page. Asking for it while the first payload is still landing
+    // put two more responses in front of the first frame on a TV box, so it waits
+    // until the viewer has actually moved down towards those shelves.
+    val listState = rememberLazyListState()
+    val nearRankedShelves by remember {
+        derivedStateOf { listState.firstVisibleItemIndex >= HOME_RANKED_SHELF_TRIGGER }
+    }
+    LaunchedEffect(nearRankedShelves, topMoviesViewModel.currentPage, topMoviesViewModel.canLoadMore) {
+        if (nearRankedShelves) topMoviesViewModel.ensurePages(HOME_RANKED_PAGES)
+    }
+    LaunchedEffect(nearRankedShelves, topSeriesViewModel.currentPage, topSeriesViewModel.canLoadMore) {
+        if (nearRankedShelves) topSeriesViewModel.ensurePages(HOME_RANKED_PAGES)
+    }
+
     // `/created/` is the API's newest-first order, so the head of a list holds
     // the latest additions. The ranked rows read the `/imdb/` feed instead, so
     // "برترین" really means best rated and not just "next page of the newest".
     // The rating feed carries announcements (client updates) that the API scores
     // 10.0 even though they have no source; they must never reach a shelf.
     // Brand new titles sit in the ranked feed too, hence the id-free rows below.
-    LaunchedEffect(topMoviesViewModel.currentPage, topMoviesViewModel.canLoadMore) {
-        topMoviesViewModel.ensurePages(HOME_RANKED_PAGES)
-    }
-    LaunchedEffect(topSeriesViewModel.currentPage, topSeriesViewModel.canLoadMore) {
-        topSeriesViewModel.ensurePages(HOME_RANKED_PAGES)
-    }
-
     val rankedMovies = topMoviesViewModel.movies
     val rankedSeries = topSeriesViewModel.seriesList
 
@@ -164,12 +181,19 @@ fun HomeScreen(
             .take(10)
     }
 
+    // Reading the row is a file read plus a JSON parse, and a TV box reads its
+    // flash slowly: on the UI thread it pushed back the first frame of Home and
+    // hitched on every return from the player.
+    val scope = rememberCoroutineScope()
     var continueWatchingList by remember {
-        mutableStateOf(StorageUtils.getContinueWatchingList(context))
+        mutableStateOf<List<ContinueWatchingItem>>(emptyList())
     }
+    var continueWatchingRevision by remember { mutableStateOf(0) }
 
-    LaunchedEffect(Unit) {
-        continueWatchingList = StorageUtils.getContinueWatchingList(context)
+    LaunchedEffect(continueWatchingRevision) {
+        continueWatchingList = withContext(Dispatchers.IO) {
+            StorageUtils.getContinueWatchingList(context)
+        }
     }
 
     // The player is its own activity, so the row keeps the positions it had
@@ -178,7 +202,7 @@ fun HomeScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                continueWatchingList = StorageUtils.getContinueWatchingList(context)
+                continueWatchingRevision++
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -232,11 +256,12 @@ fun HomeScreen(
                         // reload them too or they would keep the old ranking.
                         topMoviesViewModel.refresh()
                         topSeriesViewModel.refresh()
-                        continueWatchingList = StorageUtils.getContinueWatchingList(context)
+                        continueWatchingRevision++
                     },
                     modifier = Modifier.fillMaxSize()
                 ) {
                     LazyColumn(
+                        state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
                             start = if (isTv) TvDimens.ContentGutter else 0.dp,
@@ -307,8 +332,17 @@ fun HomeScreen(
                                         context.startActivity(intent)
                                     },
                                     onRemove = { item ->
-                                        StorageUtils.removeContinueWatching(context, item.id, item.type)
-                                        continueWatchingList = StorageUtils.getContinueWatchingList(context)
+                                        // Both the rewrite and the read back are file
+                                        // work, so neither runs on the UI thread.
+                                        scope.launch {
+                                            val rest = withContext(Dispatchers.IO) {
+                                                StorageUtils.removeContinueWatching(
+                                                    context, item.id, item.type
+                                                )
+                                                StorageUtils.getContinueWatchingList(context)
+                                            }
+                                            continueWatchingList = rest
+                                        }
                                     }
                                 )
                             }
@@ -601,18 +635,34 @@ private fun ContinueWatchingSection(
             }
 
             item {
-                ContinueWatchingSeeAllCard(onClick = onSeeAll)
+                RowSeeAllCard(
+                    label = "همه موارد",
+                    contentDescription = "همه تماشا شده‌ها",
+                    width = TvDimens.HomeRowCardWidth,
+                    onClick = onSeeAll
+                )
             }
         }
     }
 }
 
 /**
- * The last tile of the row: the arrow that opens the full watch history. It
- * shares the card frame of its neighbours so the row keeps one height.
+ * The last tile of a shelf: the action that opens the whole list, as a card of
+ * the row instead of a chip in its header. A remote walks along cards, so an
+ * action that floats above them is a stop the focus never reaches; at the end of
+ * the row it is the next thing the viewer lands on.
+ *
+ * Every card on the page is one poster now, the continue watching tiles among
+ * them, so the tile that opens the rest of the list is cut like its neighbours:
+ * the same frame, the same artwork ratio, the same title plate. A remote walks
+ * along cards, so an action that floats above them is a stop the focus never
+ * reaches; at the end of the row it is the next thing the viewer lands on.
  */
 @Composable
-private fun ContinueWatchingSeeAllCard(
+private fun RowSeeAllCard(
+    label: String,
+    contentDescription: String,
+    width: Dp,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -624,6 +674,11 @@ private fun ContinueWatchingSeeAllCard(
         label = "see_all_scale"
     )
 
+    // The corners are those of the shelf cards the tile closes, so the row ends
+    // on the same frame it started with.
+    val cardCorner = 12.dp
+    val artCorner = 8.dp
+
     val titleStyle = CCloudTypography.BodySmall.copy(fontWeight = FontWeight.Medium)
     val titlePlateHeight = with(LocalDensity.current) {
         (titleStyle.lineHeight * 2).toDp()
@@ -631,7 +686,7 @@ private fun ContinueWatchingSeeAllCard(
 
     Column(
         modifier = modifier
-            .width(180.dp)
+            .width(width)
             .tvFocusScale(scale)
             .clickable(
                 interactionSource = interactionSource,
@@ -642,12 +697,12 @@ private fun ContinueWatchingSeeAllCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(cardCorner))
                 .background(CCloudColors.GlassSurface)
                 .border(
                     width = if (isFocused) 2.dp else 1.dp,
                     color = if (isFocused) CCloudColors.GlassBorderFocus else CCloudColors.GlassBorder,
-                    shape = RoundedCornerShape(14.dp)
+                    shape = RoundedCornerShape(cardCorner)
                 )
                 .padding(TvDimens.CardInnerPadding)
         ) {
@@ -655,8 +710,8 @@ private fun ContinueWatchingSeeAllCard(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(105.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .aspectRatio(TvDimens.HomeRowPosterRatio)
+                        .clip(RoundedCornerShape(artCorner))
                         .background(CCloudColors.SurfaceElevated),
                     contentAlignment = Alignment.Center
                 ) {
@@ -668,10 +723,10 @@ private fun ContinueWatchingSeeAllCard(
                         contentAlignment = Alignment.Center
                     ) {
                         // Auto-mirrored, so in the right-to-left row it points
-                        // to the rest of the history at the far end.
+                        // to the far end, where the rest of the list waits.
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                            contentDescription = "همه تماشا شده‌ها",
+                            contentDescription = contentDescription,
                             tint = Color.White,
                             modifier = Modifier.size(24.dp)
                         )
@@ -689,7 +744,7 @@ private fun ContinueWatchingSeeAllCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "همه موارد",
+                        text = label,
                         style = titleStyle,
                         color = CCloudColors.TextPrimary
                     )
@@ -726,7 +781,7 @@ private fun ContinueWatchingCard(
 
     Column(
         modifier = modifier
-            .width(180.dp)
+            .width(TvDimens.HomeRowCardWidth)
             .tvFocusScale(scale)
             .clickable(
                 interactionSource = interactionSource,
@@ -735,15 +790,17 @@ private fun ContinueWatchingCard(
             )
     ) {
         // The frame runs down past the title, so the name sits inside the card.
+        // Its corners and its artwork ratio are those of [MiniPosterCard], the card
+        // of every other shelf, so one page does not mix two card shapes.
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .background(CCloudColors.GlassSurface)
                 .border(
                     width = if (isFocused) 2.dp else 1.dp,
                     color = if (isFocused) CCloudColors.GlassBorderFocus else CCloudColors.GlassBorder,
-                    shape = RoundedCornerShape(14.dp)
+                    shape = RoundedCornerShape(12.dp)
                 )
                 .padding(TvDimens.CardInnerPadding)
         ) {
@@ -751,8 +808,11 @@ private fun ContinueWatchingCard(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(105.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        // The saved artwork is a portrait poster, so the tile takes
+                        // the ratio of every other card instead of cutting it into a
+                        // landscape strip.
+                        .aspectRatio(TvDimens.HomeRowPosterRatio)
+                        .clip(RoundedCornerShape(8.dp))
                 ) {
                     AsyncImage(
                         model = item.poster,
@@ -859,18 +919,18 @@ private fun ContinueWatchingCard(
 }
 
 /**
- * Row header action. The tinted pill it replaced left an 11sp red caption on a
- * thin border, which all but vanished next to the bold row title on a TV; a
- * filled accent chip with white bold text reads from across the room.
+ * Row header action, for the phones: the thumb reaches it where it sits. A TV
+ * puts the same action at the end of the row instead, as a card the remote can
+ * walk into. The filled accent pill survives because a thin caption on a thin
+ * border all but vanishes from across the room.
  */
 @Composable
-private fun SeeAllChip(isTv: Boolean, onClick: () -> Unit) {
+private fun SeeAllChip(onClick: () -> Unit) {
     GlassBox(
         shape = RoundedCornerShape(10.dp),
         backgroundColor = CCloudColors.AccentRed,
         borderColor = CCloudColors.AccentRed,
-        onClick = onClick,
-        enableDpadFocus = isTv
+        onClick = onClick
     ) {
         Text(
             text = "مشاهده همه",
@@ -890,6 +950,10 @@ private fun MediaHorizontalRow(
     onMoreClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // A TV sits three metres away, so its shelf cards take the width of a
+    // continue watching tile; a phone keeps the thumbnail its rows were cut for.
+    val cardWidth = if (isTv) TvDimens.HomeRowCardWidth else 120.dp
+
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -904,9 +968,12 @@ private fun MediaHorizontalRow(
                 color = CCloudColors.TextPrimary
             )
 
-            // A remote cannot tap a bare text link, so "see all" becomes a
-            // focusable chip like every other action on the row.
-            SeeAllChip(isTv = isTv, onClick = onMoreClick)
+            // On a TV the action closes the row as a card of its own, because a
+            // remote walks along cards. The phone keeps it in the header, where a
+            // thumb can reach it.
+            if (!isTv) {
+                SeeAllChip(onClick = onMoreClick)
+            }
         }
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -923,8 +990,20 @@ private fun MediaHorizontalRow(
                     year = movie.year,
                     onClick = { onItemClick(movie) },
                     genre = movie.genres.firstOrNull()?.title,
-                    origin = movie.country.primaryOrigin()
+                    origin = movie.country.primaryOrigin(),
+                    width = cardWidth
                 )
+            }
+
+            if (isTv) {
+                item {
+                    RowSeeAllCard(
+                        label = "مشاهده همه",
+                        contentDescription = "همه فیلم‌ها",
+                        width = cardWidth,
+                        onClick = onMoreClick
+                    )
+                }
             }
         }
     }
@@ -939,6 +1018,8 @@ private fun SeriesHorizontalRow(
     onMoreClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val cardWidth = if (isTv) TvDimens.HomeRowCardWidth else 120.dp
+
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -953,9 +1034,10 @@ private fun SeriesHorizontalRow(
                 color = CCloudColors.TextPrimary
             )
 
-            // A remote cannot tap a bare text link, so "see all" becomes a
-            // focusable chip like every other action on the row.
-            SeeAllChip(isTv = isTv, onClick = onMoreClick)
+            // The series shelves close the same way the film shelves do.
+            if (!isTv) {
+                SeeAllChip(onClick = onMoreClick)
+            }
         }
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -972,8 +1054,20 @@ private fun SeriesHorizontalRow(
                     year = s.year,
                     onClick = { onItemClick(s) },
                     genre = s.genres.firstOrNull()?.title,
-                    origin = s.country.primaryOrigin()
+                    origin = s.country.primaryOrigin(),
+                    width = cardWidth
                 )
+            }
+
+            if (isTv) {
+                item {
+                    RowSeeAllCard(
+                        label = "مشاهده همه",
+                        contentDescription = "همه سریال‌ها",
+                        width = cardWidth,
+                        onClick = onMoreClick
+                    )
+                }
             }
         }
     }
@@ -988,7 +1082,8 @@ private fun MiniPosterCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     genre: String? = null,
-    origin: String? = null
+    origin: String? = null,
+    width: Dp = 120.dp
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
@@ -1007,7 +1102,7 @@ private fun MiniPosterCard(
 
     Column(
         modifier = modifier
-            .width(120.dp)
+            .width(width)
             .tvFocusScale(scale)
             .clickable(
                 interactionSource = interactionSource,
@@ -1032,7 +1127,7 @@ private fun MiniPosterCard(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aspectRatio(0.68f)
+                        .aspectRatio(TvDimens.HomeRowPosterRatio)
                         .clip(RoundedCornerShape(8.dp))
                 ) {
                     AsyncImage(

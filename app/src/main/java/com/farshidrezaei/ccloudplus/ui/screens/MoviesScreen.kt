@@ -33,6 +33,7 @@ import com.farshidrezaei.ccloudplus.core.theme.CCloudColors
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTheme
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTypography
 import com.farshidrezaei.ccloudplus.core.theme.TvDimens
+import com.farshidrezaei.ccloudplus.core.theme.tvGridCells
 import com.farshidrezaei.ccloudplus.core.utils.DeviceUtils
 import com.farshidrezaei.ccloudplus.core.utils.StorageUtils
 import com.farshidrezaei.ccloudplus.core.utils.inSection
@@ -154,10 +155,9 @@ fun MoviesScreen(
 
     val headerTitle = section.screenTitle(series = false)
 
-    // 3 columns on mobile, 7 on TV.
-    val gridColumns = remember(isTv) {
-        if (isTv) GridCells.Fixed(TvDimens.GridColumns) else GridCells.Fixed(3)
-    }
+    // Three columns on a phone. On a TV the count comes from the window, so a poster
+    // is the size of a home shelf card instead of a thumbnail of one.
+    val gridColumns = if (isTv) tvGridCells(TvDimens.Overscan) else GridCells.Fixed(3)
 
     // TV focus memory: the grid keeps the index of the card that had focus, so
     // coming back from a detail screen lands on the same poster instead of the

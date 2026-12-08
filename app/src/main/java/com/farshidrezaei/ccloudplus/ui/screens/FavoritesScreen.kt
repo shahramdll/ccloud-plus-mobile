@@ -37,6 +37,7 @@ import com.farshidrezaei.ccloudplus.core.theme.CCloudColors
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTheme
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTypography
 import com.farshidrezaei.ccloudplus.core.theme.TvDimens
+import com.farshidrezaei.ccloudplus.core.theme.tvGridCells
 import com.farshidrezaei.ccloudplus.core.utils.DeviceUtils
 import com.farshidrezaei.ccloudplus.core.utils.StorageUtils
 import com.farshidrezaei.ccloudplus.data.model.toMovie
@@ -266,7 +267,8 @@ fun FavoritesScreen(navController: NavController) {
                 // else: a poster card, not a row of text. The corner badge is the
                 // way back out of the list.
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(if (isTv) TvDimens.GridColumns else 3),
+                    columns = if (isTv) tvGridCells(TvDimens.ContentGutter)
+                    else GridCells.Fixed(3),
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = if (isTv) TvDimens.ContentGutter else 16.dp,

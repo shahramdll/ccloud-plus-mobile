@@ -49,6 +49,14 @@ abstract class BaseMediaListViewModel<T> : ViewModel() {
      */
     protected open val initialFilterType: FilterType get() = FilterType.DEFAULT
 
+    /**
+     * Whether the instance needs the genre list. Screens that offer no genre
+     * filter say so, and their start-up stops paying for a catalogue nobody
+     * reads. Like [initialFilterType] it is a getter without a backing field, so
+     * an override is already correct while the base constructor runs.
+     */
+    protected open val wantsGenres: Boolean get() = true
+
     var selectedFilterType by mutableStateOf(initialFilterType)
         protected set
 
@@ -70,7 +78,7 @@ abstract class BaseMediaListViewModel<T> : ViewModel() {
     }
 
     protected fun initialize() {
-        loadGenres()
+        if (wantsGenres) loadGenres()
         loadItems()
     }
 

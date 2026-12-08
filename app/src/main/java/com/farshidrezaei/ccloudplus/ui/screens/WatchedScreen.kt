@@ -48,6 +48,7 @@ import com.farshidrezaei.ccloudplus.core.theme.CCloudColors
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTheme
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTypography
 import com.farshidrezaei.ccloudplus.core.theme.TvDimens
+import com.farshidrezaei.ccloudplus.core.theme.tvGridCells
 import com.farshidrezaei.ccloudplus.core.utils.DeviceUtils
 import com.farshidrezaei.ccloudplus.core.utils.StorageUtils
 import com.farshidrezaei.ccloudplus.core.utils.TextUtils
@@ -268,7 +269,10 @@ fun WatchedScreen(navController: NavController) {
                 }
             } else {
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(if (isTv) TvDimens.GridColumns else 3),
+                    // The grid itself carries no gutter; the column around it insets
+                    // every row by the overscan, so that is the chrome to subtract.
+                    columns = if (isTv) tvGridCells(TvDimens.Overscan)
+                    else GridCells.Fixed(3),
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(
@@ -398,9 +402,10 @@ private fun WatchedCard(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        // The stills of the history are landscape, so the card
-                        // follows their frame instead of the poster ratio.
-                        .aspectRatio(16f / 9f)
+                        // The saved artwork is a portrait poster, so the card keeps
+                        // the ratio of every other card in the app instead of
+                        // cutting it into a landscape strip.
+                        .aspectRatio(TvDimens.HomeRowPosterRatio)
                         .clip(RoundedCornerShape(10.dp))
                 ) {
                     AsyncImage(

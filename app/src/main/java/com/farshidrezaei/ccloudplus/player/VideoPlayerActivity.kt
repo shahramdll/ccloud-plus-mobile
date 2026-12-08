@@ -123,6 +123,7 @@ import com.farshidrezaei.ccloudplus.core.utils.StorageUtils
 import com.farshidrezaei.ccloudplus.core.theme.CCloudColors
 import com.farshidrezaei.ccloudplus.core.theme.FontManager
 import com.farshidrezaei.ccloudplus.core.theme.TvDimens
+import com.farshidrezaei.ccloudplus.core.theme.Typography
 import com.farshidrezaei.ccloudplus.ui.components.RequestInitialTvFocus
 import com.farshidrezaei.ccloudplus.ui.components.TvFocusIndication
 import com.farshidrezaei.ccloudplus.ui.components.TvTextButton
@@ -400,35 +401,41 @@ class VideoPlayerActivity : ComponentActivity() {
                 // cue: without it the rows of the track dialog and the dropdown
                 // items could take the remote without showing where it went.
                 CompositionLocalProvider(LocalIndication provides TvFocusIndication) {
-                    VideoPlayerScreen(
-                        videoUrl = videoUrl!!,
-                        videoTitle = mediaTitle,
-                        mediaId = mediaId,
-                        mediaType = mediaType,
-                        mediaPoster = mediaPoster,
-                        seekTo = seekTo,
-                        seriesId = seriesId,
-                        seasonId = seasonId,
-                        episodeId = episodeId,
-                        seasonNumber = seasonNumber,
-                        episodeNumber = episodeNumber,
-                        onBack = this::finish,
-                        onOpenDetails = this::openDetails,
-                        onPlayPreviousEpisode = if (playlistIndex.value > 0) {
-                            { playEpisode(playlistIndex.value - 1) }
-                        } else null,
-                        onPlayNextEpisode = if (
-                            playlistIndex.value in 0 until episodePlaylist.value.lastIndex
-                        ) {
-                            { playEpisode(playlistIndex.value + 1) }
-                        } else null,
-                        onControlsVisibilityChanged = { controlsVisible = it },
-                        onSeekBarFocusChanged = { seekBarFocused = it },
-                        showControlsSignal = showControlsSignal,
-                        interactionSignal = interactionSignal,
-                    ) { player ->
-                        exoPlayer = player
-                        playerInitialized = true
+                    // Only the type scale is handed over: the player has never run
+                    // inside the app theme, and its dialogs carry their own colors.
+                    // Without the scale its menus and dialogs drew Persian text in
+                    // the system face while the rest of the screen used Vazirmatn.
+                    MaterialTheme(typography = Typography) {
+                        VideoPlayerScreen(
+                            videoUrl = videoUrl!!,
+                            videoTitle = mediaTitle,
+                            mediaId = mediaId,
+                            mediaType = mediaType,
+                            mediaPoster = mediaPoster,
+                            seekTo = seekTo,
+                            seriesId = seriesId,
+                            seasonId = seasonId,
+                            episodeId = episodeId,
+                            seasonNumber = seasonNumber,
+                            episodeNumber = episodeNumber,
+                            onBack = this::finish,
+                            onOpenDetails = this::openDetails,
+                            onPlayPreviousEpisode = if (playlistIndex.value > 0) {
+                                { playEpisode(playlistIndex.value - 1) }
+                            } else null,
+                            onPlayNextEpisode = if (
+                                playlistIndex.value in 0 until episodePlaylist.value.lastIndex
+                            ) {
+                                { playEpisode(playlistIndex.value + 1) }
+                            } else null,
+                            onControlsVisibilityChanged = { controlsVisible = it },
+                            onSeekBarFocusChanged = { seekBarFocused = it },
+                            showControlsSignal = showControlsSignal,
+                            interactionSignal = interactionSignal,
+                        ) { player ->
+                            exoPlayer = player
+                            playerInitialized = true
+                        }
                     }
                 }
             }
@@ -1601,7 +1608,7 @@ fun VideoPlayerScreen(
                             text = formatTime(currentPosition),
                             color = Color.White,
                             style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontManager.loadFontFamily(context, fontSettings.fontType)
+                            fontFamily = FontManager.appFontFamily
                         )
                         
                         Spacer(modifier = Modifier.weight(1f))
@@ -1659,7 +1666,7 @@ fun VideoPlayerScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.padding(horizontal = 4.dp),
-                                        fontFamily = FontManager.loadFontFamily(context, fontSettings.fontType)
+                                        fontFamily = FontManager.appFontFamily
                                     )
                                 }
                                 
@@ -1674,7 +1681,7 @@ fun VideoPlayerScreen(
                                                 Text(
                                                     text = String.format("%.2fx", speed),
                                                     color = if (speed == playbackSpeed) MaterialTheme.colorScheme.primary else Color.White,
-                                                    fontFamily = FontManager.loadFontFamily(context, fontSettings.fontType)
+                                                    fontFamily = FontManager.appFontFamily
                                                 )
                                             },
                                             onClick = {
@@ -1695,7 +1702,7 @@ fun VideoPlayerScreen(
                                     color = if (playbackSpeed == 1.0f) MaterialTheme.colorScheme.primary else Color.White,
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = if (playbackSpeed == 1.0f) FontWeight.Bold else FontWeight.Normal,
-                                    fontFamily = FontManager.loadFontFamily(context, fontSettings.fontType)
+                                    fontFamily = FontManager.appFontFamily
                                 )
                             }
                         }
@@ -1748,7 +1755,7 @@ fun VideoPlayerScreen(
                             text = formatTime(duration),
                             color = Color.White,
                             style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontManager.loadFontFamily(context, fontSettings.fontType)
+                            fontFamily = FontManager.appFontFamily
                         )
                     }
                 }
@@ -1791,7 +1798,7 @@ fun VideoPlayerScreen(
                         color = Color.White,
                         style = stripTimeStyle,
                         fontWeight = FontWeight.Bold,
-                        fontFamily = FontManager.loadFontFamily(context, fontSettings.fontType),
+                        fontFamily = FontManager.appFontFamily,
                         modifier = Modifier
                             .align(Alignment.CenterStart)
                             .padding(top = 4.dp, start = 6.dp)
@@ -1806,7 +1813,7 @@ fun VideoPlayerScreen(
                         color = Color.White,
                         style = stripTimeStyle,
                         fontWeight = FontWeight.Bold,
-                        fontFamily = FontManager.loadFontFamily(context, fontSettings.fontType),
+                        fontFamily = FontManager.appFontFamily,
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
                             .padding(top = 4.dp, end = 6.dp)
