@@ -27,6 +27,7 @@ import com.farshidrezaei.ccloudplus.core.theme.CCloudColors
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTypography
 import com.farshidrezaei.ccloudplus.core.theme.TvDimens
 import com.farshidrezaei.ccloudplus.core.utils.DeviceUtils
+import com.farshidrezaei.ccloudplus.core.utils.TextUtils
 import com.farshidrezaei.ccloudplus.data.model.AdvancedFilter
 import com.farshidrezaei.ccloudplus.data.model.AudioType
 import com.farshidrezaei.ccloudplus.data.model.ReleaseEra
@@ -159,7 +160,7 @@ private fun ColumnScope.FilterBody(
 
     // IMDb rating
     Text(
-        text = "حداقل امتیاز IMDb: ${if (minImdb > 0f) String.format("%.1f+", minImdb) else "همه"}",
+        text = "حداقل امتیاز IMDb: ${if (minImdb > 0f) TextUtils.format("%.1f+", minImdb) else "همه"}",
         style = CCloudTypography.TitleMedium,
         color = CCloudColors.OnDarkPrimary
     )
@@ -170,7 +171,7 @@ private fun ColumnScope.FilterBody(
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(TvImdbSteps) { step ->
                 FilterChipBox(
-                    text = if (step == 0f) "همه" else String.format("%.1f+", step),
+                    text = if (step == 0f) "همه" else TextUtils.format("%.1f+", step),
                     selected = kotlin.math.abs(minImdb - step) < 0.01f,
                     focusRequester = if (step == TvImdbSteps.first()) firstFocusRequester else null,
                     onClick = { onMinImdbChange(step) }

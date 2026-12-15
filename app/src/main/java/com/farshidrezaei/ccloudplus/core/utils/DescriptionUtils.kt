@@ -102,6 +102,76 @@ object DescriptionUtils {
         return ""
     }
 
+    // The sheet names the title in both languages, but the wording of that label
+    // is not stable: "نام اصلی سریال", "نام پارسی انیمه", "نام اثر", "نام فیلم"
+    // and a bare "نام" all appear, and they are padded with characters Java's \s
+    // does not treat as whitespace at all.
+    private const val GAP =
+        "[\\s\\u00A0\\u2000-\\u200A\\u202F\\u205F\\u200B\\u200C\\u200D\\u200E\\u200F\\u2066-\\u2069\\uFEFF]*"
+
+    // "نام" also hides inside words such as "برنامه", so a label only counts when
+    // no letter precedes it and at most one short word sits between it and the
+    // colon. Otherwise a prose line like "وضعیت برنامه: ..." reads as a name.
+    private const val NAME_HEAD = "(?<![\\p{L}])نام"
+
+    private val PERSIAN_TITLE_LINE = Regex(
+        "$NAME_HEAD$GAP(?:پارسی|فارسی)[^:：\\n]{0,24}[:：]$GAP(.+)"
+    )
+    private val ORIGINAL_TITLE_LINE = Regex(
+        "$NAME_HEAD$GAP(?:اصلی|انگلیسی|لاتین)[^:：\\n]{0,24}[:：]$GAP(.+)"
+    )
+    private val PLAIN_TITLE_LINE = Regex(
+        "$NAME_HEAD$GAP(?:[^\\s:：]{1,12}$GAP)?[:：]$GAP(.+)"
+    )
+
+    private val BIDI_CONTROLS = Regex("[\\u200B-\\u200F\\u2066-\\u2069\\uFEFF]")
+    private val LOOSE_SPACES = Regex("[\\s\\u00A0\\u2000-\\u200A\\u202F\\u205F]+")
+
+    /**
+     * The Latin name the info sheet publishes, or an empty string when the entry
+     * carries none. Together with [persianTitle] this is what lets the app switch
+     * between the two spellings without the viewer retyping either one.
+     */
+    fun originalTitle(raw: String?): String =
+        firstLabeled(ORIGINAL_TITLE_LINE, raw) { value ->
+            value.any { it in 'A'..'Z' || it in 'a'..'z' }
+        }
+
+    /**
+     * The Persian name the info sheet publishes, or an empty string. Most entries
+     * label it outright; the rest write only "نام فیلم:" or "نام اثر:", where the
+     * translated name still stands out by the script it is spelled in.
+     */
+    fun persianTitle(raw: String?): String =
+        firstLabeled(PERSIAN_TITLE_LINE, raw, ::isPersianScript)
+            .ifBlank { firstLabeled(PLAIN_TITLE_LINE, raw, ::isPersianScript) }
+
+    private fun isPersianScript(value: String): Boolean = TextUtils.isRtl(value)
+
+    /** First line matching [line], with its label removed and spaces collapsed. */
+    private fun firstLabeled(
+        line: Regex,
+        raw: String?,
+        valid: (String) -> Boolean = { true }
+    ): String {
+        val text = raw.orEmpty()
+        if (text.isBlank()) return ""
+
+        for (candidate in text.lineSequence()) {
+            val value = line.find(candidate)
+                ?.groupValues
+                ?.getOrNull(1)
+                .orEmpty()
+                .replace(BIDI_CONTROLS, "")
+                .replace(LOOSE_SPACES, " ")
+                .trim()
+            if (value.isNotBlank() && value.lowercase() !in PLACEHOLDERS && valid(value)) {
+                return value
+            }
+        }
+        return ""
+    }
+
     /**
      * Returns the story summary with the metadata noise stripped out, or an
      * empty string when the payload carries no real synopsis.

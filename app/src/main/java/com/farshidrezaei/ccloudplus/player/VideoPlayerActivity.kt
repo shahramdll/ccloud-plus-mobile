@@ -120,6 +120,8 @@ import com.farshidrezaei.ccloudplus.data.model.WatchedEpisode
 import com.farshidrezaei.ccloudplus.data.repository.SeasonsRepository
 import com.farshidrezaei.ccloudplus.core.utils.DeviceUtils
 import com.farshidrezaei.ccloudplus.core.utils.StorageUtils
+import com.farshidrezaei.ccloudplus.core.utils.TextUtils
+import com.farshidrezaei.ccloudplus.core.utils.TitleOverrides
 import com.farshidrezaei.ccloudplus.core.theme.CCloudColors
 import com.farshidrezaei.ccloudplus.core.theme.FontManager
 import com.farshidrezaei.ccloudplus.core.theme.TvDimens
@@ -360,6 +362,9 @@ class VideoPlayerActivity : ComponentActivity() {
         mediaId = intent.getIntExtra("media_id", 0)
         mediaType = intent.getStringExtra("media_type") ?: "movie"
         mediaPoster = intent.getStringExtra("media_poster") ?: ""
+        // The strip above the timeline carries the name of what is playing, and a
+        // title the viewer renamed is read under the name he gave it.
+        val shownTitle = TitleOverrides.nameFor(mediaId, mediaType, mediaTitle)
         // A film the viewer already started opens where he left it. The
         // continue-watching card passes an explicit position, which wins over
         // the stored one.
@@ -377,7 +382,7 @@ class VideoPlayerActivity : ComponentActivity() {
         // A history card opens an episode with nothing but its numbers, so the
         // neighbours are looked up in the season feed instead of being lost.
         if (episodePlaylist.value.isEmpty() && mediaType == "series" && seasonNumber > 0) {
-            loadPlaylistFromApi(mediaId, mediaTitle)
+            loadPlaylistFromApi(mediaId, shownTitle)
         }
 
         try {
@@ -408,7 +413,7 @@ class VideoPlayerActivity : ComponentActivity() {
                     MaterialTheme(typography = Typography) {
                         VideoPlayerScreen(
                             videoUrl = videoUrl!!,
-                            videoTitle = mediaTitle,
+                            videoTitle = shownTitle,
                             mediaId = mediaId,
                             mediaType = mediaType,
                             mediaPoster = mediaPoster,
@@ -1427,336 +1432,342 @@ fun VideoPlayerScreen(
         
         // Custom controls overlay
         if (showControls) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.5f))
-            ) {
-                // Top bar with back button, video title and settings. It starts a
-                // little lower so the permanent progress strip owns the very top
-                // edge instead of sharing the corner with the settings button.
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 32.dp, bottom = 16.dp)
-                ) {
-                    PlayerIconButton(
-                        onClick = onOpenDetails,
-                        contentDescription = "توضیحات",
-                        icon = Icons.AutoMirrored.Filled.ArrowBack,
-                        modifier = Modifier.align(Alignment.CenterStart)
-                    )
-
-                    if (videoTitle.isNotBlank()) {
-                        Text(
-                            text = videoTitle,
-                            color = Color.White,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .padding(horizontal = 56.dp)
-                        )
-                    }
-
-                    // Settings button in top right corner
-                    PlayerIconButton(
-                        onClick = { showTrackSelectionDialog = true },
-                        contentDescription = "Settings",
-                        icon = Icons.Default.Settings,
-                        modifier = Modifier.align(Alignment.CenterEnd)
-                    )
-                }
-
-                // Middle 10s Rewind - Play/Pause - 10s Forward controls
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .weight(1f),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(40.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        // A series adds the previous part on the far side; the
-                        // ten-second nudges stay where they are.
-                        onPlayPreviousEpisode?.let { playPrevious ->
-                            PlayerIconButton(
-                                onClick = playPrevious,
-                                contentDescription = "قسمت قبل",
-                                icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                backgroundColor = EpisodeArrowBlue
-                            )
-                        }
-
-                        // Rewind 10s
-                        PlayerIconButton(
-                            onClick = {
-                                exoPlayer?.let { p ->
-                                    val newPos = (p.currentPosition - 10000L).coerceAtLeast(0L)
-                                    p.seekTo(newPos)
-                                    currentPosition = newPos
-                                }
-                            },
-                            contentDescription = "Rewind 10s",
-                            icon = Icons.Default.Replay
-                        )
-
-                        // Play / Pause in signature CCloud+ Red
-                        PlayerIconButton(
-                            onClick = { isPlaying = !isPlaying },
-                            contentDescription = if (isPlaying) "Pause" else "Play",
-                            icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            buttonSize = 64.dp,
-                            iconSize = 34.dp,
-                            backgroundColor = CCloudColors.AccentRed,
-                            focusRequester = playPauseFocusRequester
-                        )
-
-                        // Forward 10s
-                        PlayerIconButton(
-                            onClick = {
-                                exoPlayer?.let { p ->
-                                    val newPos = (p.currentPosition + 10000L).coerceAtMost(duration)
-                                    p.seekTo(newPos)
-                                    currentPosition = newPos
-                                }
-                            },
-                            contentDescription = "Forward 10s",
-                            icon = Icons.Default.Forward
-                        )
-
-                        // The next part joins the row after the nudges, and only
-                        // when the series has one.
-                        onPlayNextEpisode?.let { playNext ->
-                            PlayerIconButton(
-                                onClick = playNext,
-                                contentDescription = "قسمت بعد",
-                                icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                backgroundColor = EpisodeArrowBlue
-                            )
-                        }
-                    }
-                }
-
-                // Bottom controls
+            // The controls keep a left-to-right order whatever the system
+            // language is: elapsed time belongs in the physical left corner
+            // and the seek arrows in the same seats a media player always
+            // puts them in, so a Persian device does not mirror the remote.
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.7f))
-                        .padding(16.dp)
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.5f))
                 ) {
-                    // Progress slider with retry animation
-                    if (isRetrying) {
-                        androidx.compose.material3.LinearProgressIndicator(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 8.dp),
-                            color = CCloudColors.AccentRed
-                        )
-                    } else {
-                        Slider(
-                            value = if (duration > 0) currentPosition.toFloat() / duration.toFloat() else 0f,
-                            onValueChange = { progress ->
-                                if (!isSeeking) {
-                                    wasPlayingBeforeSeek = isPlaying
-                                }
-                                isSeeking = true
-                                val newPosition = (progress * duration).toLong()
-                                try {
-                                    exoPlayer?.seekTo(newPosition)
-                                    currentPosition = newPosition
-                                    if (wasPlayingBeforeSeek) {
-                                        exoPlayer?.playWhenReady = true
-                                    }
-                                } catch (e: Exception) {
-                                    // Ignore seek errors
-                                }
-                            },
-                            onValueChangeFinished = {
-                                isSeeking = false
-                                try {
-                                    exoPlayer?.playWhenReady = wasPlayingBeforeSeek
-                                    isPlaying = wasPlayingBeforeSeek
-                                } catch (e: Exception) {
-                                    // Ignore errors
-                                }
-                            },
-                            colors = androidx.compose.material3.SliderDefaults.colors(
-                                thumbColor = CCloudColors.AccentRed,
-                                activeTrackColor = CCloudColors.AccentRed,
-                                inactiveTrackColor = Color.White.copy(alpha = 0.3f)
-                            ),
-                            interactionSource = seekInteractionSource,
-                            // The bar itself shows nothing while focused, so the
-                            // remote would appear to have vanished between the
-                            // play button and the bottom row.
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .tvFocusFrame(seekBarFocused, RoundedCornerShape(8.dp), washAlpha = 0f)
-                        )
-                    }
-                    
-                    // Time and controls row
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+                    // Top bar with back button, video title and settings. It starts a
+                    // little lower so the permanent progress strip owns the very top
+                    // edge instead of sharing the corner with the settings button.
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, top = 32.dp, bottom = 16.dp)
                     ) {
-                        Text(
-                            text = formatTime(currentPosition),
-                            color = Color.White,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontManager.appFontFamily
+                        PlayerIconButton(
+                            onClick = onOpenDetails,
+                            contentDescription = "توضیحات",
+                            icon = Icons.AutoMirrored.Filled.ArrowBack,
+                            modifier = Modifier.align(Alignment.CenterStart)
                         )
-                        
-                        Spacer(modifier = Modifier.weight(1f))
-                        
-                        // Retry button when there's an error
-                        if (isRetrying) {
+
+                        if (videoTitle.isNotBlank()) {
                             Text(
-                                text = "Retrying...",
+                                text = videoTitle,
                                 color = Color.White,
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
                                 modifier = Modifier
-                                    .clickable { 
-                                        // Manual retry
-                                        try {
-                                            exoPlayer?.let { player ->
-                                                // Store current position and playback state before retrying
-                                                val retryPosition = currentPosition
-                                                val wasPlaying = isPlaying // Store whether it was playing before the retry
-                                                player.setMediaItem(MediaItem.fromUri(Uri.parse(videoUrl)))
-                                                player.prepare()
-                                                // Seek to the stored position after preparing
-                                                player.seekTo(retryPosition)
-                                                // Resume playback if it was playing before the retry
-                                                player.playWhenReady = wasPlaying
-                                                // Update the UI state to match the player state
-                                                isPlaying = wasPlaying
-                                                isRetrying = false
-                                                playerError = null
-                                            }
-                                        } catch (e: Exception) {
-                                            // If manual retry fails, keep isRetrying true
-                                        }
-                                    }
-                                    .padding(horizontal = 8.dp)
+                                    .align(Alignment.Center)
+                                    .padding(horizontal = 56.dp)
                             )
                         }
-                        
-                        // Video speed controls
+
+                        // Settings button in top right corner
+                        PlayerIconButton(
+                            onClick = { showTrackSelectionDialog = true },
+                            contentDescription = "Settings",
+                            icon = Icons.Default.Settings,
+                            modifier = Modifier.align(Alignment.CenterEnd)
+                        )
+                    }
+
+                    // Middle 10s Rewind - Play/Pause - 10s Forward controls
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(40.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box {
-                                PlayerChip(onClick = { showSpeedDropdown = true }) {
-                                    Icon(
-                                        imageVector = Icons.Default.Speed,
-                                        contentDescription = "Playback speed",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    
-                                    Text(
-                                        text = String.format("%.2fx", playbackSpeed),
-                                        color = Color.White,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 4.dp),
-                                        fontFamily = FontManager.appFontFamily
-                                    )
-                                }
-                                
-                                DropdownMenu(
-                                    expanded = showSpeedDropdown,
-                                    onDismissRequest = { showSpeedDropdown = false },
-                                    modifier = Modifier.background(Color.Black)
-                                ) {
-                                    speedOptions.forEach { speed ->
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    text = String.format("%.2fx", speed),
-                                                    color = if (speed == playbackSpeed) MaterialTheme.colorScheme.primary else Color.White,
-                                                    fontFamily = FontManager.appFontFamily
-                                                )
-                                            },
-                                            onClick = {
-                                                playbackSpeed = speed
-                                                showSpeedDropdown = false
-                                            }
-                                        )
-                                    }
-                                }
+                            // A series adds the previous part on the far side; the
+                            // ten-second nudges stay where they are.
+                            onPlayPreviousEpisode?.let { playPrevious ->
+                                PlayerIconButton(
+                                    onClick = playPrevious,
+                                    contentDescription = "قسمت قبل",
+                                    icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                    backgroundColor = EpisodeArrowBlue
+                                )
                             }
-                            
-                            Spacer(modifier = Modifier.width(4.dp))
-                            
-                            // Normal speed button
-                            PlayerChip(onClick = { playbackSpeed = 1.0f }) {
-                                Text(
-                                    text = "Normal",
-                                    color = if (playbackSpeed == 1.0f) MaterialTheme.colorScheme.primary else Color.White,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = if (playbackSpeed == 1.0f) FontWeight.Bold else FontWeight.Normal,
-                                    fontFamily = FontManager.appFontFamily
+
+                            // Rewind 10s
+                            PlayerIconButton(
+                                onClick = {
+                                    exoPlayer?.let { p ->
+                                        val newPos = (p.currentPosition - 10000L).coerceAtLeast(0L)
+                                        p.seekTo(newPos)
+                                        currentPosition = newPos
+                                    }
+                                },
+                                contentDescription = "Rewind 10s",
+                                icon = Icons.Default.Replay
+                            )
+
+                            // Play / Pause in signature CCloud+ Red
+                            PlayerIconButton(
+                                onClick = { isPlaying = !isPlaying },
+                                contentDescription = if (isPlaying) "Pause" else "Play",
+                                icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                buttonSize = 64.dp,
+                                iconSize = 34.dp,
+                                backgroundColor = CCloudColors.AccentRed,
+                                focusRequester = playPauseFocusRequester
+                            )
+
+                            // Forward 10s
+                            PlayerIconButton(
+                                onClick = {
+                                    exoPlayer?.let { p ->
+                                        val newPos = (p.currentPosition + 10000L).coerceAtMost(duration)
+                                        p.seekTo(newPos)
+                                        currentPosition = newPos
+                                    }
+                                },
+                                contentDescription = "Forward 10s",
+                                icon = Icons.Default.Forward
+                            )
+
+                            // The next part joins the row after the nudges, and only
+                            // when the series has one.
+                            onPlayNextEpisode?.let { playNext ->
+                                PlayerIconButton(
+                                    onClick = playNext,
+                                    contentDescription = "قسمت بعد",
+                                    icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    backgroundColor = EpisodeArrowBlue
                                 )
                             }
                         }
-                        
-                        // Subtitle look and position, changed live while playing
-                        PlayerChip(onClick = { showSubtitleStyleDialog = true }) {
-                            Icon(
-                                imageVector = Icons.Default.Subtitles,
-                                contentDescription = "Subtitle style",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
+                    }
+
+                    // Bottom controls
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color.Black.copy(alpha = 0.7f))
+                            .padding(16.dp)
+                    ) {
+                        // Progress slider with retry animation
+                        if (isRetrying) {
+                            androidx.compose.material3.LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                color = CCloudColors.AccentRed
                             )
-                            Text(
-                                text = "زیرنویس",
-                                color = Color.White,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(horizontal = 4.dp)
+                        } else {
+                            Slider(
+                                value = if (duration > 0) currentPosition.toFloat() / duration.toFloat() else 0f,
+                                onValueChange = { progress ->
+                                    if (!isSeeking) {
+                                        wasPlayingBeforeSeek = isPlaying
+                                    }
+                                    isSeeking = true
+                                    val newPosition = (progress * duration).toLong()
+                                    try {
+                                        exoPlayer?.seekTo(newPosition)
+                                        currentPosition = newPosition
+                                        if (wasPlayingBeforeSeek) {
+                                            exoPlayer?.playWhenReady = true
+                                        }
+                                    } catch (e: Exception) {
+                                        // Ignore seek errors
+                                    }
+                                },
+                                onValueChangeFinished = {
+                                    isSeeking = false
+                                    try {
+                                        exoPlayer?.playWhenReady = wasPlayingBeforeSeek
+                                        isPlaying = wasPlayingBeforeSeek
+                                    } catch (e: Exception) {
+                                        // Ignore errors
+                                    }
+                                },
+                                colors = androidx.compose.material3.SliderDefaults.colors(
+                                    thumbColor = CCloudColors.AccentRed,
+                                    activeTrackColor = CCloudColors.AccentRed,
+                                    inactiveTrackColor = Color.White.copy(alpha = 0.3f)
+                                ),
+                                interactionSource = seekInteractionSource,
+                                // The bar itself shows nothing while focused, so the
+                                // remote would appear to have vanished between the
+                                // play button and the bottom row.
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .tvFocusFrame(seekBarFocused, RoundedCornerShape(8.dp), washAlpha = 0f)
                             )
                         }
 
-                        Spacer(modifier = Modifier.width(8.dp))
-
-                        // Aspect Ratio button
-                        val aspectLabel = when (resizeMode) {
-                            AspectRatioFrameLayout.RESIZE_MODE_FIT -> "تناسب"
-                            AspectRatioFrameLayout.RESIZE_MODE_FILL -> "کشش"
-                            AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "زوم"
-                            else -> "تناسب"
-                        }
-                        PlayerChip(
-                            onClick = {
-                                resizeMode = when (resizeMode) {
-                                    AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-                                    AspectRatioFrameLayout.RESIZE_MODE_FILL -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                                    else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-                                }
-                            }
+                        // Time and controls row
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = aspectLabel,
+                                text = formatTime(currentPosition),
                                 color = Color.White,
                                 style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Medium
+                                fontFamily = FontManager.appFontFamily
+                            )
+
+                            Spacer(modifier = Modifier.weight(1f))
+
+                            // Retry button when there's an error
+                            if (isRetrying) {
+                                Text(
+                                    text = "Retrying...",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier
+                                        .clickable { 
+                                            // Manual retry
+                                            try {
+                                                exoPlayer?.let { player ->
+                                                    // Store current position and playback state before retrying
+                                                    val retryPosition = currentPosition
+                                                    val wasPlaying = isPlaying // Store whether it was playing before the retry
+                                                    player.setMediaItem(MediaItem.fromUri(Uri.parse(videoUrl)))
+                                                    player.prepare()
+                                                    // Seek to the stored position after preparing
+                                                    player.seekTo(retryPosition)
+                                                    // Resume playback if it was playing before the retry
+                                                    player.playWhenReady = wasPlaying
+                                                    // Update the UI state to match the player state
+                                                    isPlaying = wasPlaying
+                                                    isRetrying = false
+                                                    playerError = null
+                                                }
+                                            } catch (e: Exception) {
+                                                // If manual retry fails, keep isRetrying true
+                                            }
+                                        }
+                                        .padding(horizontal = 8.dp)
+                                )
+                            }
+
+                            // Video speed controls
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box {
+                                    PlayerChip(onClick = { showSpeedDropdown = true }) {
+                                        Icon(
+                                            imageVector = Icons.Default.Speed,
+                                            contentDescription = "Playback speed",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+
+                                        Text(
+                                            text = TextUtils.format("%.2fx", playbackSpeed),
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 4.dp),
+                                            fontFamily = FontManager.appFontFamily
+                                        )
+                                    }
+
+                                    DropdownMenu(
+                                        expanded = showSpeedDropdown,
+                                        onDismissRequest = { showSpeedDropdown = false },
+                                        modifier = Modifier.background(Color.Black)
+                                    ) {
+                                        speedOptions.forEach { speed ->
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = TextUtils.format("%.2fx", speed),
+                                                        color = if (speed == playbackSpeed) MaterialTheme.colorScheme.primary else Color.White,
+                                                        fontFamily = FontManager.appFontFamily
+                                                    )
+                                                },
+                                                onClick = {
+                                                    playbackSpeed = speed
+                                                    showSpeedDropdown = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.width(4.dp))
+
+                                // Normal speed button
+                                PlayerChip(onClick = { playbackSpeed = 1.0f }) {
+                                    Text(
+                                        text = "Normal",
+                                        color = if (playbackSpeed == 1.0f) MaterialTheme.colorScheme.primary else Color.White,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = if (playbackSpeed == 1.0f) FontWeight.Bold else FontWeight.Normal,
+                                        fontFamily = FontManager.appFontFamily
+                                    )
+                                }
+                            }
+
+                            // Subtitle look and position, changed live while playing
+                            PlayerChip(onClick = { showSubtitleStyleDialog = true }) {
+                                Icon(
+                                    imageVector = Icons.Default.Subtitles,
+                                    contentDescription = "Subtitle style",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "زیرنویس",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(horizontal = 4.dp)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.width(8.dp))
+
+                            // Aspect Ratio button
+                            val aspectLabel = when (resizeMode) {
+                                AspectRatioFrameLayout.RESIZE_MODE_FIT -> "تناسب"
+                                AspectRatioFrameLayout.RESIZE_MODE_FILL -> "کشش"
+                                AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "زوم"
+                                else -> "تناسب"
+                            }
+                            PlayerChip(
+                                onClick = {
+                                    resizeMode = when (resizeMode) {
+                                        AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                                        AspectRatioFrameLayout.RESIZE_MODE_FILL -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                        else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                    }
+                                }
+                            ) {
+                                Text(
+                                    text = aspectLabel,
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.width(8.dp))
+
+                            Text(
+                                text = formatTime(duration),
+                                color = Color.White,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontManager.appFontFamily
                             )
                         }
-
-                        Spacer(modifier = Modifier.width(8.dp))
-
-                        Text(
-                            text = formatTime(duration),
-                            color = Color.White,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontManager.appFontFamily
-                        )
                     }
                 }
             }
@@ -2209,7 +2220,7 @@ private const val SUBTITLE_SYNC_REFRESH_DELAY_MS = 500L
  * quarter steps need the second decimal to stay distinguishable.
  */
 private fun formatSubtitleSync(offsetMs: Int): String =
-    if (offsetMs == 0) "0s" else String.format("%+.2fs", offsetMs / 1000f)
+    if (offsetMs == 0) "0s" else TextUtils.format("%+.2fs", offsetMs / 1000f)
 
 /** A caption color offered in the player's subtitle dialog. */
 private data class SubtitleColorOption(val label: String, val argb: Int)
@@ -2531,8 +2542,8 @@ fun formatTime(milliseconds: Long): String {
     val remainingMinutes = minutes % 60
     
     return if (hours > 0) {
-        String.format("%02d:%02d:%02d", hours, remainingMinutes, remainingSeconds)
+        TextUtils.format("%02d:%02d:%02d", hours, remainingMinutes, remainingSeconds)
     } else {
-        String.format("%02d:%02d", remainingMinutes, remainingSeconds)
+        TextUtils.format("%02d:%02d", remainingMinutes, remainingSeconds)
     }
 }

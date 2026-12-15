@@ -7,6 +7,7 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.farshidrezaei.ccloudplus.core.error.CrashHandler
 import com.farshidrezaei.ccloudplus.core.theme.ThemeManager
+import com.farshidrezaei.ccloudplus.core.utils.TitleOverrides
 import java.io.File
 
 class CCloudPlusApp : Application(), ImageLoaderFactory {
@@ -15,6 +16,9 @@ class CCloudPlusApp : Application(), ImageLoaderFactory {
         // Install global crash guard
         CrashHandler.install(this)
         ThemeManager.initialize(this)
+        // Custom titles are read by the poster cards, so they have to be in
+        // memory before the first shelf is composed rather than after a fetch.
+        TitleOverrides.initialize(this)
     }
 
     /**

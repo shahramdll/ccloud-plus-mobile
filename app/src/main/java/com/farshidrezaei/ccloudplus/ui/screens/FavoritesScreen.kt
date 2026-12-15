@@ -78,7 +78,11 @@ fun FavoritesScreen(navController: NavController) {
     val seriesCount = remember(favorites) { favorites.count { it.type == "series" } }
 
     // Focus memory for the list, so returning from a detail page keeps the row.
+    // The requester is given to one card once: reading the live index instead
+    // recomposed every visible card on every arrow press, which made the page
+    // shuffle up and down.
     var focusedIndex by rememberSaveable { mutableIntStateOf(0) }
+    val restoreIndex = remember { focusedIndex }
     val firstItemRequester = remember { FocusRequester() }
     RequestInitialTvFocus(firstItemRequester, enabled = isTv && filteredFavorites.isNotEmpty())
 
@@ -305,7 +309,7 @@ fun FavoritesScreen(navController: NavController) {
                                 focusedIndex =
                                     focusedIndex.coerceIn(0, (filteredFavorites.size - 1).coerceAtLeast(0))
                             },
-                            focusRequester = if (index == focusedIndex) firstItemRequester else null,
+                            focusRequester = if (index == restoreIndex) firstItemRequester else null,
                             modifier = if (isTv) {
                                 Modifier.onFocusChanged {
                                     if (it.isFocused) focusedIndex = index

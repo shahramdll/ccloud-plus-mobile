@@ -57,6 +57,9 @@ import com.farshidrezaei.ccloudplus.core.theme.TvDimens
 import com.farshidrezaei.ccloudplus.core.utils.DeviceUtils
 import com.farshidrezaei.ccloudplus.core.utils.StorageUtils
 import com.farshidrezaei.ccloudplus.core.utils.TextUtils
+import com.farshidrezaei.ccloudplus.core.utils.TitleOverrides
+import com.farshidrezaei.ccloudplus.core.utils.displayCardLines
+import com.farshidrezaei.ccloudplus.core.utils.displayName
 import com.farshidrezaei.ccloudplus.core.utils.isHollywood
 import com.farshidrezaei.ccloudplus.core.utils.isPlayable
 import com.farshidrezaei.ccloudplus.core.utils.primaryOrigin
@@ -88,9 +91,19 @@ import kotlinx.coroutines.withContext
 // filled from a single page without repeating posters.
 private const val HOME_RANKED_PAGES = 2
 
-// Index the ranked shelves start at: top bar, banner, continue watching, then the
-// newest rows. Reaching that far down is what asks for the second rating page.
+// Index the ranked shelves start at: top bar, banner, continue watching and then
+// the recommendation row, the first one reading the rating feed. Reaching that far
+// down is what asks for the second rating page. The two Hollywood newest-first
+// rows sit behind the recommendation row, so they do not move this count; the top
+// bar is only emitted on a phone, which is why a TV shifts it up by one.
 private const val HOME_RANKED_SHELF_TRIGGER = 3
+
+// A Hollywood newest-first row is the /created/ feed narrowed to American titles,
+// and only a fraction of the newest additions are American - one page left the
+// series row with four cards. Keep asking until the row can fill, then stop: past
+// this ceiling a short row is what the catalogue holds, not a loading bug.
+private const val HOME_NEWEST_SHELF_CARDS = 10
+private const val HOME_NEWEST_SHELF_MAX_PAGES = 4
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -115,8 +128,10 @@ fun HomeScreen(
     // put two more responses in front of the first frame on a TV box, so it waits
     // until the viewer has actually moved down towards those shelves.
     val listState = rememberLazyListState()
-    val nearRankedShelves by remember {
-        derivedStateOf { listState.firstVisibleItemIndex >= HOME_RANKED_SHELF_TRIGGER }
+    val rankedShelfTrigger =
+        if (isTv) HOME_RANKED_SHELF_TRIGGER - 1 else HOME_RANKED_SHELF_TRIGGER
+    val nearRankedShelves by remember(rankedShelfTrigger) {
+        derivedStateOf { listState.firstVisibleItemIndex >= rankedShelfTrigger }
     }
     LaunchedEffect(nearRankedShelves, topMoviesViewModel.currentPage, topMoviesViewModel.canLoadMore) {
         if (nearRankedShelves) topMoviesViewModel.ensurePages(HOME_RANKED_PAGES)
@@ -140,6 +155,53 @@ fun HomeScreen(
     }
     val latestSeries = remember(series) {
         series.distinctBy { it.id }.take(10)
+    }
+
+    // The two Hollywood newest-first rows read the /created/ feed exactly the way
+    // the catalogue's "جدیدترین هالیوود" chip does - the same client narrowing over
+    // the same ordering - so a shelf and the page it opens stay identical. They
+    // sit outside the ranked chain below and share nothing with it: that one
+    // hands out its own titles, these two come from the other feed.
+    val latestHollywoodMovies = remember(movies) {
+        movies.distinctBy { it.id }
+            .filter { it.isPlayable() && it.isHollywood() }
+            .take(10)
+    }
+    val latestHollywoodSeries = remember(series) {
+        series.distinctBy { it.id }
+            .filter { it.isHollywood() }
+            .take(10)
+    }
+
+    // Widening those two rows means more pages of the newest feed, and asking for
+    // them in front of the first frame is what made Home slow to open on a TV box.
+    // They wait for the same scroll depth as the ranked shelves, which sit just
+    // below them, and each stops as soon as its own row can fill.
+    LaunchedEffect(
+        nearRankedShelves,
+        latestHollywoodMovies.size,
+        moviesViewModel.currentPage,
+        moviesViewModel.canLoadMore
+    ) {
+        if (nearRankedShelves &&
+            latestHollywoodMovies.size < HOME_NEWEST_SHELF_CARDS &&
+            moviesViewModel.currentPage < HOME_NEWEST_SHELF_MAX_PAGES
+        ) {
+            moviesViewModel.loadMore()
+        }
+    }
+    LaunchedEffect(
+        nearRankedShelves,
+        latestHollywoodSeries.size,
+        seriesViewModel.currentPage,
+        seriesViewModel.canLoadMore
+    ) {
+        if (nearRankedShelves &&
+            latestHollywoodSeries.size < HOME_NEWEST_SHELF_CARDS &&
+            seriesViewModel.currentPage < HOME_NEWEST_SHELF_MAX_PAGES
+        ) {
+            seriesViewModel.loadMore()
+        }
     }
 
     // Hollywood owns the titles it shows, and the two following tiers continue
@@ -271,16 +333,21 @@ fun HomeScreen(
                         ),
                         verticalArrangement = Arrangement.spacedBy(22.dp)
                     ) {
-                        // 1. Top Bar: Settings Button + CCloud+ Logo + Search Button
-                        item {
-                            HomeTopBar(
-                                onSettingsClick = {
-                                    navController.navigate(AppScreens.Settings.route)
-                                },
-                                onSearchClick = {
-                                    navController.navigate(AppScreens.Search.route)
-                                }
-                            )
+                        // 1. Top Bar: Settings Button + CCloud+ Logo + Search Button.
+                        // The TV rail already carries the logo, the search tile and
+                        // the settings tile, so the row only pushed the first shelf
+                        // down and added focus stops the remote never wanted.
+                        if (!isTv) {
+                            item {
+                                HomeTopBar(
+                                    onSettingsClick = {
+                                        navController.navigate(AppScreens.Settings.route)
+                                    },
+                                    onSearchClick = {
+                                        navController.navigate(AppScreens.Search.route)
+                                    }
+                                )
+                            }
                         }
 
                         // 2. Featured Hero Carousel (Banner)
@@ -294,7 +361,7 @@ fun HomeScreen(
                                             val source = movie.sources.firstOrNull()?.url ?: ""
                                             val intent = Intent(context, VideoPlayerActivity::class.java).apply {
                                                 putExtra("video_url", source)
-                                                putExtra("video_title", movie.title)
+                                                putExtra("video_title", movie.displayName())
                                                 putExtra("media_id", movie.id)
                                                 putExtra("media_type", "movie")
                                                 putExtra("media_poster", movie.image)
@@ -368,7 +435,47 @@ fun HomeScreen(
                             }
                         }
 
-                        // 5. Latest Movies (جدیدترین فیلم‌ها)
+                        // 5. Latest Hollywood Movies (جدیدترین فیلم‌های هالیوود)
+                        if (latestHollywoodMovies.isNotEmpty()) {
+                            item {
+                                MediaHorizontalRow(
+                                    title = "جدیدترین فیلم‌های هالیوود",
+                                    items = latestHollywoodMovies,
+                                    isTv = isTv,
+                                    onItemClick = { movie ->
+                                        StorageUtils.saveMovieToFile(context, movie)
+                                        navController.navigate(AppScreens.SingleMovie.createRoute(movie.id))
+                                    },
+                                    onMoreClick = {
+                                        navController.navigate(
+                                            AppScreens.MoviesSection.createRoute(MediaSection.LATEST_HOLLYWOOD)
+                                        )
+                                    }
+                                )
+                            }
+                        }
+
+                        // 6. Latest Hollywood Series (جدیدترین سریال‌های هالیوود)
+                        if (latestHollywoodSeries.isNotEmpty()) {
+                            item {
+                                SeriesHorizontalRow(
+                                    title = "جدیدترین سریال‌های هالیوود",
+                                    items = latestHollywoodSeries,
+                                    isTv = isTv,
+                                    onItemClick = { s ->
+                                        StorageUtils.saveSeriesToFile(context, s)
+                                        navController.navigate(AppScreens.SingleSeries.createRoute(s.id))
+                                    },
+                                    onMoreClick = {
+                                        navController.navigate(
+                                            AppScreens.SeriesSection.createRoute(MediaSection.LATEST_HOLLYWOOD)
+                                        )
+                                    }
+                                )
+                            }
+                        }
+
+                        // 7. Latest Movies (جدیدترین فیلم‌ها)
                         if (latestMovies.isNotEmpty()) {
                             item {
                                 MediaHorizontalRow(
@@ -388,7 +495,7 @@ fun HomeScreen(
                             }
                         }
 
-                        // 6. Latest TV Series (جدیدترین سریال‌ها)
+                        // 8. Latest TV Series (جدیدترین سریال‌ها)
                         if (latestSeries.isNotEmpty()) {
                             item {
                                 SeriesHorizontalRow(
@@ -408,7 +515,7 @@ fun HomeScreen(
                             }
                         }
 
-                        // 7. Top Hollywood Movies (برترین فیلم‌های هالیوود)
+                        // 9. Top Hollywood Movies (برترین فیلم‌های هالیوود)
                         if (hollywoodMovies.isNotEmpty()) {
                             item {
                                 MediaHorizontalRow(
@@ -428,7 +535,7 @@ fun HomeScreen(
                             }
                         }
 
-                        // 8. Top Hollywood Series (برترین سریال‌های هالیوود)
+                        // 10. Top Hollywood Series (برترین سریال‌های هالیوود)
                         if (hollywoodSeries.isNotEmpty()) {
                             item {
                                 SeriesHorizontalRow(
@@ -448,7 +555,7 @@ fun HomeScreen(
                             }
                         }
 
-                        // 9. Top Movies (برترین فیلم‌ها)
+                        // 11. Top Movies (برترین فیلم‌ها)
                         if (topMovies.isNotEmpty()) {
                             item {
                                 MediaHorizontalRow(
@@ -468,7 +575,7 @@ fun HomeScreen(
                             }
                         }
 
-                        // 10. Top TV Series (برترین سریال‌ها)
+                        // 12. Top TV Series (برترین سریال‌ها)
                         if (topSeries.isNotEmpty()) {
                             item {
                                 SeriesHorizontalRow(
@@ -687,7 +794,6 @@ private fun RowSeeAllCard(
     Column(
         modifier = modifier
             .width(width)
-            .tvFocusScale(scale)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -697,6 +803,8 @@ private fun RowSeeAllCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                // Scaled inside the focusable node, as on [MediaCard].
+                .tvFocusScale(scale)
                 .clip(RoundedCornerShape(cardCorner))
                 .background(CCloudColors.GlassSurface)
                 .border(
@@ -777,12 +885,16 @@ private fun ContinueWatchingCard(
     val titlePlateHeight = with(LocalDensity.current) {
         (titleStyle.lineHeight * 2).toDp()
     } + 8.dp
-    val cardLines = remember(item.title, item.type) { item.cardLines }
+    val cardLines = remember(item.title, item.type, TitleOverrides.language) {
+        item.displayCardLines()
+    }
+    val shownName = remember(item.title, item.type, TitleOverrides.language) {
+        item.displayName()
+    }
 
     Column(
         modifier = modifier
             .width(TvDimens.HomeRowCardWidth)
-            .tvFocusScale(scale)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -795,6 +907,8 @@ private fun ContinueWatchingCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                // Scaled inside the focusable node, as on [MediaCard].
+                .tvFocusScale(scale)
                 .clip(RoundedCornerShape(12.dp))
                 .background(CCloudColors.GlassSurface)
                 .border(
@@ -816,7 +930,7 @@ private fun ContinueWatchingCard(
                 ) {
                     AsyncImage(
                         model = item.poster,
-                        contentDescription = item.cardTitle,
+                        contentDescription = shownName,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -862,7 +976,7 @@ private fun ContinueWatchingCard(
                     }
 
                     RemoveBadge(
-                        contentDescription = "حذف ${item.cardTitle} از ادامه تماشا",
+                        contentDescription = "حذف $shownName از ادامه تماشا",
                         onRemove = onRemove,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
@@ -903,13 +1017,13 @@ private fun ContinueWatchingCard(
                         }
                     } else {
                         Text(
-                            text = item.cardTitle,
+                            text = shownName,
                             style = titleStyle,
                             color = CCloudColors.TextPrimary,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             // Latin titles read away from the artwork when flush right.
-                            textAlign = TextUtils.alignFor(item.cardTitle)
+                            textAlign = TextUtils.alignFor(shownName)
                         )
                     }
                 }
@@ -984,7 +1098,7 @@ private fun MediaHorizontalRow(
         ) {
             items(items) { movie ->
                 MiniPosterCard(
-                    title = movie.title,
+                    title = movie.displayName(),
                     posterUrl = movie.image,
                     rating = movie.imdb,
                     year = movie.year,
@@ -1048,7 +1162,7 @@ private fun SeriesHorizontalRow(
         ) {
             items(items) { s ->
                 MiniPosterCard(
-                    title = s.title,
+                    title = s.displayName(),
                     posterUrl = s.image,
                     rating = s.imdb,
                     year = s.year,
@@ -1103,7 +1217,6 @@ private fun MiniPosterCard(
     Column(
         modifier = modifier
             .width(width)
-            .tvFocusScale(scale)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -1114,6 +1227,8 @@ private fun MiniPosterCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                // Scaled inside the focusable node, as on [MediaCard].
+                .tvFocusScale(scale)
                 .clip(RoundedCornerShape(12.dp))
                 .background(CCloudColors.GlassSurface)
                 .border(
@@ -1158,7 +1273,7 @@ private fun MiniPosterCard(
                                     modifier = Modifier.size(11.dp)
                                 )
                                 Text(
-                                    text = String.format("%.1f", rating),
+                                    text = TextUtils.format("%.1f", rating),
                                     style = CCloudTypography.LabelSmall.copy(
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold

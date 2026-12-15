@@ -75,8 +75,12 @@ fun CountryScreen(
     // the same measured cells as well.
     val gridColumns = if (isTv) tvGridCells(TvDimens.Overscan) else GridCells.Fixed(3)
 
-    // Restores the poster that had focus when the user comes back from a detail page.
+    // Restores the poster that had focus when the user comes back from a detail
+    // page. The requester is handed to one card once: picking it from the live
+    // index recomposed every visible card on every arrow press, which made the
+    // page shuffle up and down.
     var focusedIndex by rememberSaveable { mutableIntStateOf(0) }
+    val restoreIndex = remember { focusedIndex }
     val cardFocusRequester = remember { FocusRequester() }
     RequestInitialTvFocus(cardFocusRequester, enabled = isTv && posters.isNotEmpty())
 
@@ -274,7 +278,7 @@ fun CountryScreen(
                                     onLongClick = {
                                         selectedPosterForAction = poster
                                     },
-                                    focusRequester = if (index == focusedIndex) cardFocusRequester else null,
+                                    focusRequester = if (index == restoreIndex) cardFocusRequester else null,
                                     modifier = if (isTv) {
                                         Modifier.onFocusChanged {
                                             if (it.isFocused) focusedIndex = index

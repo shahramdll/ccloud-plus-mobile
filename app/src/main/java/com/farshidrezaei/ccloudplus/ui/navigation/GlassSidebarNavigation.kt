@@ -105,10 +105,15 @@ fun GlassSidebarNavigation(
                                 interactionSource = interactionSource,
                                 indication = null
                             ) {
-                                // Home always lands on a clean Home page, so the tab
-                                // the user left from can never win over the tile.
                                 if (currentTab != screen.route) {
+                                    // Home always lands on a clean Home page, so the tab
+                                    // the user left from can never win over the tile.
                                     navController.navigateToTab(screen.route)
+                                } else if (currentRoute != screen.route) {
+                                    // The tile is already marked, yet the viewer is
+                                    // deeper than the tab's own page: a shelf or a
+                                    // genre list. A second press ends that detour.
+                                    navController.popTabToRoot(screen.route)
                                 }
                             },
                         contentAlignment = Alignment.Center

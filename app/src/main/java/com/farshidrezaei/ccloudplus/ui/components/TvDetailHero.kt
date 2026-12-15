@@ -50,6 +50,7 @@ import com.farshidrezaei.ccloudplus.R
 import com.farshidrezaei.ccloudplus.core.theme.CCloudColors
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTheme
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTypography
+import com.farshidrezaei.ccloudplus.core.utils.TextUtils
 import com.farshidrezaei.ccloudplus.data.model.Genre
 
 /**
@@ -262,7 +263,7 @@ fun TvDetailHero(
                                             modifier = Modifier.size(12.dp)
                                         )
                                         Text(
-                                            text = String.format("%.1f", imdb),
+                                            text = TextUtils.format("%.1f", imdb),
                                             style = CCloudTypography.BadgeText,
                                             color = Color.Black
                                         )

@@ -37,6 +37,7 @@ import com.farshidrezaei.ccloudplus.core.theme.TvDimens
 import com.farshidrezaei.ccloudplus.core.utils.DeviceUtils
 import com.farshidrezaei.ccloudplus.core.utils.DownloadUtils
 import com.farshidrezaei.ccloudplus.core.utils.StorageUtils
+import com.farshidrezaei.ccloudplus.core.utils.displayName
 import com.farshidrezaei.ccloudplus.data.model.Movie
 import com.farshidrezaei.ccloudplus.data.model.Series
 import com.farshidrezaei.ccloudplus.data.model.toFavoriteItem
@@ -69,7 +70,7 @@ fun MediaActionSheet(
     when (item) {
         is Movie -> {
             id = item.id
-            title = item.title
+            title = item.displayName()
             image = item.image
             year = item.year.toString()
             imdb = item.imdb.toString()
@@ -77,7 +78,7 @@ fun MediaActionSheet(
         }
         is Series -> {
             id = item.id
-            title = item.title
+            title = item.displayName()
             image = item.image
             year = item.year.toString()
             imdb = item.imdb.toString()

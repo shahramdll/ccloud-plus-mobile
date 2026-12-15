@@ -50,6 +50,8 @@ import com.farshidrezaei.ccloudplus.core.utils.DescriptionUtils
 import com.farshidrezaei.ccloudplus.core.utils.DeviceUtils
 import com.farshidrezaei.ccloudplus.core.utils.DownloadUtils
 import com.farshidrezaei.ccloudplus.core.utils.StorageUtils
+import com.farshidrezaei.ccloudplus.core.utils.TextUtils
+import com.farshidrezaei.ccloudplus.core.utils.displayName
 import com.farshidrezaei.ccloudplus.data.model.Episode
 import com.farshidrezaei.ccloudplus.data.model.Genre
 import com.farshidrezaei.ccloudplus.data.model.Season
@@ -232,7 +234,7 @@ private fun SeriesDetailContent(
             val heroImage = series.cover.ifBlank { series.image }
             AsyncImage(
                 model = heroImage,
-                contentDescription = series.title,
+                contentDescription = series.displayName(),
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
@@ -348,7 +350,7 @@ private fun SeriesDetailContent(
                 ) {
                     AsyncImage(
                         model = series.image,
-                        contentDescription = series.title,
+                        contentDescription = series.displayName(),
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -360,7 +362,7 @@ private fun SeriesDetailContent(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = series.title,
+                        text = series.displayName(),
                         style = CCloudTypography.TitleLarge.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold),
                         color = CCloudTheme.colors.textPrimary,
                         maxLines = 2,
@@ -389,7 +391,7 @@ private fun SeriesDetailContent(
                                     modifier = Modifier.size(12.dp)
                                 )
                                 Text(
-                                    text = String.format("%.1f", series.imdb),
+                                    text = TextUtils.format("%.1f", series.imdb),
                                     style = CCloudTypography.BadgeText.copy(fontWeight = FontWeight.Bold),
                                     color = CCloudColors.RatingGold
                                 )
@@ -1088,7 +1090,7 @@ private fun SpecsTabContent(series: Series, contentPadding: Dp = 20.dp) {
             SpecRow(label = "سال تولید", value = "${series.year}")
         }
         if (series.imdb > 0.0) {
-            SpecRow(label = "امتیاز IMDb", value = String.format("%.1f / 10", series.imdb))
+            SpecRow(label = "امتیاز IMDb", value = TextUtils.format("%.1f / 10", series.imdb))
         }
         series.duration?.let {
             if (it.isNotBlank()) SpecRow(label = "مدت هر قسمت", value = it)
@@ -1198,7 +1200,7 @@ private fun TvSeriesDetailContent(
             .verticalScroll(rememberScrollState())
     ) {
         TvDetailHero(
-            title = series.title,
+            title = series.displayName(),
             posterUrl = series.image,
             backdropUrl = series.cover.ifBlank { series.image },
             imdb = series.imdb,

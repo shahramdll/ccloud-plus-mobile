@@ -40,6 +40,20 @@ fun NavController.navigateToTab(route: String) {
     }
 }
 
+/**
+ * Steps an already-open tab back to its own page.
+ *
+ * A shelf or a genre page belongs to a tab, so pressing that tab a second time
+ * is read as "enough of these sub-pages": everything stacked above the tab is
+ * dropped. When the tab has no entry of its own in the stack (a shelf opened
+ * straight from Home), a normal tab switch is all there is to do.
+ */
+fun NavController.popTabToRoot(route: String) {
+    if (!popBackStack(route, inclusive = false)) {
+        navigateToTab(route)
+    }
+}
+
 @Composable
 fun AppNavigation(
     navController: NavHostController

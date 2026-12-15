@@ -15,8 +15,6 @@ enum class MediaSection(
     val route: String,
     /** Origin tags ("کشور سازنده") the API uses for this slice. */
     val countryTags: Set<String> = emptySet(),
-    /** Genre tags the API uses when the slice is not a country. */
-    val genreTags: Set<String> = emptySet(),
     /**
      * Country id of the poster feed. That endpoint is the only one that filters
      * by origin on the server, so a country with few titles still opens full.
@@ -51,6 +49,16 @@ enum class MediaSection(
      */
     HOLLYWOOD("hollywood", countryTags = HOLLYWOOD_COUNTRY_TAGS),
 
+    /**
+     * Genre id 16: the catalogue's own shelf of recently added crowd-pleasers.
+     * The API files it among the genres although it behaves like a collection,
+     * so it gets a chip of its own next to the other shelves.
+     */
+    COOL_NEW("cool-new", genreId = 16),
+
+    /** Genre id 49: the weekly pick collection. */
+    WEEKLY_PICK("weekly-pick", genreId = 49),
+
     INDIA("india", countryTags = setOf("هند"), countryId = 13),
 
     SOUTH_KOREA("south-korea", countryTags = setOf("کره جنوبی"), countryId = 10),
@@ -65,8 +73,14 @@ enum class MediaSection(
 
     IRAN("iran", countryTags = setOf("ایران"), countryId = 35),
 
-    /** Genre id 3 in the API: animation and anime share one tag. */
-    ANIMATION("animation", genreTags = setOf("انیمیشن + انیمه")),
+    /**
+     * Genre id 3: animation and anime share one tag. The catalogue filters it
+     * server-side, so the chip asks for that genre instead of combing the IMDb
+     * feed for the tag. The strip used to carry the label twice - once as this
+     * shelf, once as the genre of the same name - and the shelf could only ever
+     * show what the first pages of the feed happened to hold.
+     */
+    ANIMATION("animation", genreId = 3),
 
     /** Genre id 47: the language-teaching collection. */
     ENGLISH_COURSE("english-course", genreId = 47),
@@ -75,11 +89,12 @@ enum class MediaSection(
     ENGLISH_SUBTITLES("english-subtitles", genreId = 52);
 
     /**
-     * True when the feed has to be narrowed on the client: the catalogue
-     * endpoint only sorts, it cannot filter by origin or by anime.
+     * True when the feed has to be narrowed on the client. The catalogue
+     * endpoint sorts and filters by genre but never by origin, so an origin
+     * slice is picked out of the feed here instead.
      */
     val isNarrowed: Boolean
-        get() = countryTags.isNotEmpty() || genreTags.isNotEmpty()
+        get() = countryTags.isNotEmpty()
 
     /** True when the slice is served by the country filter of the poster feed. */
     val isCountryFeed: Boolean

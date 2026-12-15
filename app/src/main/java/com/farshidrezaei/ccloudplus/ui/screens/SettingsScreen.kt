@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
@@ -37,9 +38,13 @@ import com.farshidrezaei.ccloudplus.core.theme.CCloudTypography
 import com.farshidrezaei.ccloudplus.core.theme.ThemeManager
 import com.farshidrezaei.ccloudplus.core.utils.DeviceUtils
 import com.farshidrezaei.ccloudplus.core.utils.StorageUtils
+import com.farshidrezaei.ccloudplus.core.utils.TitleOverrides
 import com.farshidrezaei.ccloudplus.data.model.SubtitleSettings
+import com.farshidrezaei.ccloudplus.data.model.TitleNameLanguage
+import com.farshidrezaei.ccloudplus.data.model.TitleOverride
 import com.farshidrezaei.ccloudplus.data.model.VideoPlayerSettings
 import com.farshidrezaei.ccloudplus.player.ExoPlayerManager
+import com.farshidrezaei.ccloudplus.ui.components.CustomTitleDialog
 import com.farshidrezaei.ccloudplus.ui.components.GlassBox
 import com.farshidrezaei.ccloudplus.ui.components.GlassButton
 import com.farshidrezaei.ccloudplus.ui.components.TvTextButton
@@ -94,6 +99,11 @@ fun SettingsScreen(
 
     var cacheSizeMb by remember { mutableStateOf(0L) }
     var watchedCount by remember { mutableStateOf(0) }
+
+    // Custom titles. The dialog opens either on a stored entry (edit) or on the
+    // catalogue search (add), so the screen keeps which one it was called for.
+    var showTitleDialog by remember { mutableStateOf(false) }
+    var editingTitle by remember { mutableStateOf<TitleOverride?>(null) }
 
     fun calculateCache() {
         val cacheDir = File(context.cacheDir, AppConstants.VIDEO_CACHE_DIR_NAME)
@@ -579,7 +589,145 @@ fun SettingsScreen(
                 }
             }
 
-            // 6. About & Attribution Section
+            // 6. Custom Titles (نام دلخواه فیلم و سریال)
+            item {
+                Text(
+                    text = "نام فیلم و سریال",
+                    style = CCloudTypography.TitleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = CCloudColors.AccentRed
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+
+                GlassBox(
+                    shape = RoundedCornerShape(14.dp),
+                    backgroundColor = CCloudColors.GlassSurfaceElevated,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Title,
+                                contentDescription = null,
+                                tint = CCloudColors.AccentRed,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = "تغییر نام فیلم و سریال",
+                                    style = CCloudTypography.BodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = CCloudColors.TextPrimary
+                                )
+                            }
+                        }
+
+                        Divider(color = CCloudColors.GlassBorder, thickness = 1.dp)
+
+                        // Both spellings are stored for every title; this picks the
+                        // one the cards print, so the same entry serves a viewer who
+                        // wants the Persian name and one who only translates to Latin.
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            TitleNameLanguage.entries.forEach { mode ->
+                                SettingsChip(
+                                    label = mode.labelFa,
+                                    selected = TitleOverrides.language == mode,
+                                    onClick = { TitleOverrides.setLanguage(context, mode) },
+                                    modifier = Modifier.weight(1f),
+                                    fillWidth = true
+                                )
+                            }
+                        }
+
+                        val customNames = TitleOverrides.names
+                        // Both spellings come from the catalogue by itself now, so
+                        // holding no hand-written name is the normal state and needs
+                        // no notice; only the entries typed by hand get a row.
+                        if (customNames.isNotEmpty()) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                customNames.forEach { entry ->
+                                    val shown =
+                                        TitleOverrides.nameFor(entry.id, entry.type, entry.original)
+                                    GlassBox(
+                                        shape = RoundedCornerShape(12.dp),
+                                        backgroundColor = CCloudColors.GlassSurface,
+                                        borderColor = CCloudColors.GlassBorder,
+                                        enableDpadFocus = isTv,
+                                        onClick = {
+                                            editingTitle = entry
+                                            showTitleDialog = true
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = shown,
+                                                    style = CCloudTypography.BodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = CCloudColors.TextPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (shown != entry.original) {
+                                                    Text(
+                                                        text = entry.original,
+                                                        style = CCloudTypography.LabelSmall,
+                                                        color = CCloudColors.TextSecondary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+
+                                            Icon(
+                                                imageVector = Icons.Default.Edit,
+                                                contentDescription = "ویرایش نام",
+                                                tint = CCloudColors.TextMuted,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // What is left of the manual path is the way out of a
+                            // name written earlier by hand.
+                            GlassButton(
+                                text = "حذف همه",
+                                isPrimary = false,
+                                onClick = {
+                                    TitleOverrides.clearAll(context)
+                                    Toast.makeText(
+                                        context,
+                                        "نام‌های دلخواه حذف شدند",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 7. About & Attribution Section
             item {
                 Text(
                     text = "درباره و توسعه‌دهندگان",
@@ -814,6 +962,24 @@ fun SettingsScreen(
                     TvTextButton(onClick = { showDnsDialog = false }) {
                         Text("بستن", color = CCloudColors.AccentRed)
                     }
+                }
+            )
+        }
+
+        // Custom Title Dialog
+        if (showTitleDialog) {
+            CustomTitleDialog(
+                existing = editingTitle,
+                onDismiss = { showTitleDialog = false },
+                onSave = { id, type, original, fa, en ->
+                    TitleOverrides.save(context, id, type, original, fa, en)
+                    showTitleDialog = false
+                    Toast.makeText(context, "نام ذخیره شد", Toast.LENGTH_SHORT).show()
+                },
+                onRemove = {
+                    editingTitle?.let { TitleOverrides.remove(context, it.id, it.type) }
+                    showTitleDialog = false
+                    Toast.makeText(context, "نام دلخواه حذف شد", Toast.LENGTH_SHORT).show()
                 }
             )
         }

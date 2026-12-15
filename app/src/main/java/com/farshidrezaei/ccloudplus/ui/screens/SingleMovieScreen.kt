@@ -44,6 +44,8 @@ import com.farshidrezaei.ccloudplus.core.utils.DescriptionUtils
 import com.farshidrezaei.ccloudplus.core.utils.DeviceUtils
 import com.farshidrezaei.ccloudplus.core.utils.DownloadUtils
 import com.farshidrezaei.ccloudplus.core.utils.StorageUtils
+import com.farshidrezaei.ccloudplus.core.utils.TextUtils
+import com.farshidrezaei.ccloudplus.core.utils.displayName
 import com.farshidrezaei.ccloudplus.data.model.Movie
 import com.farshidrezaei.ccloudplus.data.model.Source
 import com.farshidrezaei.ccloudplus.data.model.Genre
@@ -108,7 +110,7 @@ fun SingleMovieScreen(
                     onPlaySource = { source ->
                         val intent = Intent(context, VideoPlayerActivity::class.java).apply {
                             putExtra("video_url", source.url)
-                            putExtra("video_title", "${movie!!.title} (${source.quality})")
+                            putExtra("video_title", "${movie!!.displayName()} (${source.quality})")
                             putExtra("media_id", movie!!.id)
                             putExtra("media_type", "movie")
                             putExtra("media_poster", movie!!.image)
@@ -191,7 +193,7 @@ private fun MovieDetailContent(
             // Backdrop Image
             AsyncImage(
                 model = if (movie.cover.isNotBlank()) movie.cover else movie.image,
-                contentDescription = movie.title,
+                contentDescription = movie.displayName(),
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
@@ -307,7 +309,7 @@ private fun MovieDetailContent(
                 ) {
                     AsyncImage(
                         model = movie.image,
-                        contentDescription = movie.title,
+                        contentDescription = movie.displayName(),
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -319,7 +321,7 @@ private fun MovieDetailContent(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = movie.title,
+                        text = movie.displayName(),
                         style = CCloudTypography.TitleLarge.copy(
                             fontWeight = FontWeight.Bold,
                             fontSize = 20.sp
@@ -362,7 +364,7 @@ private fun MovieDetailContent(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = String.format("%.1f", movie.imdb),
+                                text = TextUtils.format("%.1f", movie.imdb),
                                 style = CCloudTypography.TitleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = CCloudColors.RatingGold
                             )
@@ -666,7 +668,7 @@ private fun MovieDetailContent(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SpecRowCard(title = "مدت زمان", value = if (movie.duration.isNullOrBlank()) "نامشخص" else movie.duration!!)
                         SpecRowCard(title = "سال تولید", value = if (movie.year > 0) movie.year.toString() else "نامشخص")
-                        SpecRowCard(title = "امتیاز IMDb", value = if (movie.imdb > 0) String.format("%.1f از ۱۰", movie.imdb) else "ثبت نشده")
+                        SpecRowCard(title = "امتیاز IMDb", value = if (movie.imdb > 0) TextUtils.format("%.1f از ۱۰", movie.imdb) else "ثبت نشده")
                         if (movie.country.isNotEmpty()) {
                             SpecRowCard(title = "کشور سازنده", value = movie.country.joinToString("، ") { it.title })
                         }
@@ -877,7 +879,7 @@ private fun TvMovieDetailContent(
             .verticalScroll(rememberScrollState())
     ) {
         TvDetailHero(
-            title = movie.title,
+            title = movie.displayName(),
             posterUrl = movie.image,
             backdropUrl = movie.cover.ifBlank { movie.image },
             imdb = movie.imdb,

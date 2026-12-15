@@ -161,8 +161,11 @@ fun MoviesScreen(
 
     // TV focus memory: the grid keeps the index of the card that had focus, so
     // coming back from a detail screen lands on the same poster instead of the
-    // top-left corner.
+    // top-left corner. The requester is given to one card and never moved: picking
+    // it from the live index re-decided every visible card on each arrow press,
+    // which is what made the page shuffle up and down while walking the posters.
     var focusedIndex by rememberSaveable { mutableIntStateOf(0) }
+    val restoreIndex = remember { focusedIndex }
     val cardFocusRequester = remember { FocusRequester() }
     RequestInitialTvFocus(cardFocusRequester, enabled = isTv && visibleMovies.isNotEmpty())
 
@@ -219,101 +222,61 @@ fun MoviesScreen(
                             }
                         }
 
-                        // 2. Section Chips (the shelf filter the page was opened with)
+                        // 2. The one filter strip: the advanced-filter button, the
+                        //    shelf chips and the genre chips in a single row.
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             SectionFilterChips(
                                 selected = section,
                                 enableDpadFocus = isTv,
+                                genres = genres,
+                                selectedGenreId = selectedGenreId,
+                                onSelectGenre = { id ->
+                                    // One filter at a time, both ways: a genre chip
+                                    // takes the strip over from the shelf chip it
+                                    // was lit beside, so the page returns to the
+                                    // newest feed and the genre alone narrows it.
+                                    // "همه" clears the two together.
+                                    sectionRoute = MediaSection.LATEST.route
+                                    viewModel.selectFilterType(FilterType.DEFAULT)
+                                    viewModel.selectGenre(id)
+                                    countryFeed?.selectGenre(id)
+                                },
                                 onSelect = { next ->
-                                    val previous = section
                                     sectionRoute = next.route
                                     viewModel.selectFilterType(
                                         if (next.usesCreatedFeed) FilterType.DEFAULT else FilterType.BY_IMDB
                                     )
-                                    // A genre chip owns the filter only while it is
-                                    // selected: leaving it gives the choice back, an
-                                    // ordinary chip keeps what the viewer picked.
-                                    if (previous.genreId != null || next.genreId != null) {
-                                        viewModel.selectGenre(next.genreId ?: 0)
+                                    // One filter at a time: a chip hands the genre
+                                    // choice over to whatever it owns, so a genre
+                                    // picked under the old chip cannot keep
+                                    // narrowing the new feed as well.
+                                    viewModel.selectGenre(next.genreId ?: 0)
+                                    countryFeed?.selectGenre(next.genreId ?: 0)
+                                },
+                                leading = {
+                                    // Filter Button
+                                    GlassBox(
+                                        shape = RoundedCornerShape(12.dp),
+                                        backgroundColor = CCloudColors.GlassSurfaceElevated,
+                                        onClick = { showFilterSheet = true },
+                                        enableDpadFocus = isTv,
+                                        modifier = Modifier.size(38.dp)
+                                    ) {
+                                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Default.FilterList,
+                                                contentDescription = "فیلتر",
+                                                tint = if (feed.advancedFilter.minImdb > 0f) CCloudColors.AccentRed else CCloudColors.TextPrimary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
                                 },
                                 modifier = Modifier.padding(vertical = 4.dp)
                             )
                         }
 
-                        // 3. Genre Chips & Filter Row (Full span)
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                // Filter Button
-                                GlassBox(
-                                    shape = RoundedCornerShape(12.dp),
-                                    backgroundColor = CCloudColors.GlassSurfaceElevated,
-                                    onClick = { showFilterSheet = true },
-                                    enableDpadFocus = isTv,
-                                    modifier = Modifier.size(38.dp)
-                                ) {
-                                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Default.FilterList,
-                                            contentDescription = "فیلتر",
-                                            tint = if (feed.advancedFilter.minImdb > 0f) CCloudColors.AccentRed else CCloudColors.TextPrimary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.width(8.dp))
-
-                                // Genre list
-                                LazyRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    item {
-                                        val isAllSelected = selectedGenreId == 0
-                                        GlassBox(
-                                            shape = RoundedCornerShape(12.dp),
-                                            backgroundColor = if (isAllSelected) CCloudColors.AccentRed else CCloudColors.GlassSurface,
-                                            borderColor = if (isAllSelected) CCloudColors.AccentRed else CCloudColors.GlassBorder,
-                                            onClick = { feed.selectGenre(0) },
-                                            enableDpadFocus = isTv
-                                        ) {
-                                            Text(
-                                                text = "همه",
-                                                style = CCloudTypography.LabelSmall,
-                                                color = if (isAllSelected) Color.White else CCloudColors.TextSecondary,
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                                            )
-                                        }
-                                    }
-
-                                    items(genres) { genre ->
-                                        val isSelected = selectedGenreId == genre.id
-                                        GlassBox(
-                                            shape = RoundedCornerShape(12.dp),
-                                            backgroundColor = if (isSelected) CCloudColors.AccentRed else CCloudColors.GlassSurface,
-                                            borderColor = if (isSelected) CCloudColors.AccentRed else CCloudColors.GlassBorder,
-                                            onClick = { feed.selectGenre(genre.id) },
-                                            enableDpadFocus = isTv
-                                        ) {
-                                            Text(
-                                                text = genre.title,
-                                                style = CCloudTypography.LabelSmall,
-                                                color = if (isSelected) Color.White else CCloudColors.TextSecondary,
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // 4. Grid of Movie Posters (3-column on mobile)
+                        // 3. Grid of Movie Posters (3-column on mobile)
                         itemsIndexed(visibleMovies) { index, movie ->
                             if (index >= visibleMovies.size - 4 && !isLoadingMore && feed.canLoadMore) {
                                 LaunchedEffect(Unit) {
@@ -330,7 +293,7 @@ fun MoviesScreen(
                                 onLongClick = {
                                     selectedMovieForAction = movie
                                 },
-                                focusRequester = if (index == focusedIndex) cardFocusRequester else null,
+                                focusRequester = if (index == restoreIndex) cardFocusRequester else null,
                                 modifier = if (isTv) {
                                     Modifier.onFocusChanged {
                                         if (it.isFocused) focusedIndex = index
@@ -341,7 +304,7 @@ fun MoviesScreen(
                             )
                         }
 
-                        // 5. Empty result for the current filter
+                        // 4. Empty result for the current filter
                         if (visibleMovies.isEmpty() && !isLoading && !isLoadingMore) {
                             item(span = { GridItemSpan(maxLineSpan) }) {
                                 Box(
@@ -351,10 +314,15 @@ fun MoviesScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        text = if (section.isNarrowed) {
-                                            "برای این بخش فیلمی پیدا نشد"
-                                        } else {
-                                            "موردی برای نمایش نیست"
+                                        text = when {
+                                            // Naming the chip turns "the filter is
+                                            // broken" into "this collection holds no
+                                            // film", which is the honest answer the
+                                            // catalogue gives for a few of them.
+                                            selectedGenreId != 0 ->
+                                                "«${genres.firstOrNull { it.id == selectedGenreId }?.title.orEmpty()}» فیلمی ندارد"
+                                            section.isNarrowed -> "برای این بخش فیلمی پیدا نشد"
+                                            else -> "موردی برای نمایش نیست"
                                         },
                                         style = CCloudTypography.BodyMedium,
                                         color = CCloudColors.TextSecondary
@@ -363,7 +331,7 @@ fun MoviesScreen(
                             }
                         }
 
-                        // 6. Loading More Spinner
+                        // 5. Loading More Spinner
                         if (isLoadingMore) {
                             item(span = { GridItemSpan(maxLineSpan) }) {
                                 Box(

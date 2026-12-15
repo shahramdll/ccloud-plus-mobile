@@ -52,6 +52,9 @@ import com.farshidrezaei.ccloudplus.core.theme.tvGridCells
 import com.farshidrezaei.ccloudplus.core.utils.DeviceUtils
 import com.farshidrezaei.ccloudplus.core.utils.StorageUtils
 import com.farshidrezaei.ccloudplus.core.utils.TextUtils
+import com.farshidrezaei.ccloudplus.core.utils.TitleOverrides
+import com.farshidrezaei.ccloudplus.core.utils.displayCardLines
+import com.farshidrezaei.ccloudplus.core.utils.displayName
 import com.farshidrezaei.ccloudplus.data.model.ContinueWatchingItem
 import com.farshidrezaei.ccloudplus.player.VideoPlayerActivity
 import com.farshidrezaei.ccloudplus.ui.components.RemoveBadge
@@ -96,8 +99,12 @@ fun WatchedScreen(navController: NavController) {
     val firstItemRequester = remember { FocusRequester() }
     RequestInitialTvFocus(firstItemRequester, enabled = isTv && items.isNotEmpty())
 
-    // Coming back from the player should land on the card that was pressed.
+    // Coming back from the player should land on the card that was pressed. The
+    // requester is given to one card once: reading the live index instead
+    // recomposed every visible card on every arrow press, which made the page
+    // shuffle up and down.
     var focusedIndex by rememberSaveable { mutableIntStateOf(0) }
+    val restoreIndex = remember { focusedIndex }
 
     Box(
         modifier = Modifier
@@ -298,7 +305,7 @@ fun WatchedScreen(navController: NavController) {
                                 focusedIndex =
                                     focusedIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
                             },
-                            focusRequester = if (index == focusedIndex) firstItemRequester else null,
+                            focusRequester = if (index == restoreIndex) firstItemRequester else null,
                             modifier = if (isTv) {
                                 Modifier.onFocusChanged {
                                     if (it.isFocused) focusedIndex = index
@@ -364,7 +371,12 @@ private fun WatchedCard(
     // A series keeps the show on the first line and the episode on the second,
     // so a history full of episodes still reads as a list of shows. The split
     // lives on the model, so home and this page never drift apart.
-    val cardLines = remember(item.title, item.type) { item.cardLines }
+    val cardLines = remember(item.title, item.type, TitleOverrides.language) {
+        item.displayCardLines()
+    }
+    val shownName = remember(item.title, item.type, TitleOverrides.language) {
+        item.displayName()
+    }
     val episodeStyle = if (isTv) {
         CCloudTypography.LabelSmall.copy(fontSize = TvDimens.CardMetaSize)
     } else {
@@ -373,7 +385,6 @@ private fun WatchedCard(
 
     Column(
         modifier = modifier
-            .tvFocusScale(scale)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .clickable(
                 interactionSource = interactionSource,
@@ -384,6 +395,9 @@ private fun WatchedCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                // Inside the focusable node, so the grown card does not also grow
+                // the bounds the list is asked to reveal.
+                .tvFocusScale(scale)
                 .then(
                     if (isFocused) {
                         Modifier.shadow(16.dp, RoundedCornerShape(14.dp), spotColor = CCloudColors.AccentRedGlow)
@@ -410,7 +424,7 @@ private fun WatchedCard(
                 ) {
                     AsyncImage(
                         model = item.poster,
-                        contentDescription = item.cardTitle,
+                        contentDescription = shownName,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -455,7 +469,7 @@ private fun WatchedCard(
                     // A press resumes the title, so the corner button is the
                     // only way to take it out of the history.
                     RemoveBadge(
-                        contentDescription = "حذف ${item.cardTitle} از مشاهده‌شده‌ها",
+                        contentDescription = "حذف $shownName از مشاهده‌شده‌ها",
                         onRemove = onRemove,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
@@ -499,12 +513,12 @@ private fun WatchedCard(
                         }
                     } else {
                         Text(
-                            text = item.cardTitle,
+                            text = shownName,
                             style = titleStyle,
                             color = CCloudColors.TextPrimary,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            textAlign = TextUtils.alignFor(item.cardTitle)
+                            textAlign = TextUtils.alignFor(shownName)
                         )
                     }
                 }
@@ -533,8 +547,8 @@ private fun formatRemaining(remainingMs: Long): String {
     val minutes = (totalSeconds % 3600) / 60
     val seconds = totalSeconds % 60
     return if (hours > 0) {
-        String.format("%d:%02d:%02d", hours, minutes, seconds)
+        TextUtils.format("%d:%02d:%02d", hours, minutes, seconds)
     } else {
-        String.format("%d:%02d", minutes, seconds)
+        TextUtils.format("%d:%02d", minutes, seconds)
     }
 }

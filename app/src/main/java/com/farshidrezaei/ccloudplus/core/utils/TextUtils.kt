@@ -1,6 +1,7 @@
 package com.farshidrezaei.ccloudplus.core.utils
 
 import androidx.compose.ui.text.style.TextAlign
+import java.util.Locale
 
 /**
  * The UI runs right-to-left, but most catalogue titles are Latin. A Latin title
@@ -28,4 +29,15 @@ object TextUtils {
     /** Physical edge that a caption of this text should sit on. */
     fun alignFor(text: String): TextAlign =
         if (isRtl(text)) TextAlign.Right else TextAlign.Left
+
+    /**
+     * A number written the way the catalogue means it rather than the way the
+     * device reads it.
+     *
+     * `String.format` follows the system locale, and a Persian locale swaps the
+     * decimal point for a slash, so a rating of 8.5 reached the screen as 8/5.
+     * Every score, playback speed and clock in the app is formatted here.
+     */
+    fun format(pattern: String, vararg args: Any?): String =
+        String.format(Locale.ROOT, pattern, *args)
 }

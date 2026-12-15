@@ -17,3 +17,7 @@ key.properties
 
 # Qoder agent state (rules, repowiki plans, caches). Local tooling only.
 .qoder/
+
+# Scratch folder for probes and screenshots taken while debugging. Never a
+# deliverable, and it kept showing up as untracked noise in git status.
+.tmp/

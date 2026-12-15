@@ -38,6 +38,8 @@ import com.farshidrezaei.ccloudplus.core.theme.CCloudTypography
 import com.farshidrezaei.ccloudplus.core.theme.TvDimens
 import com.farshidrezaei.ccloudplus.core.utils.DeviceUtils
 import com.farshidrezaei.ccloudplus.core.utils.TextUtils
+import com.farshidrezaei.ccloudplus.core.utils.TitleOverrides
+import com.farshidrezaei.ccloudplus.core.utils.displayName
 import com.farshidrezaei.ccloudplus.core.utils.originLabel
 import com.farshidrezaei.ccloudplus.data.model.Movie
 
@@ -55,6 +57,12 @@ fun MediaCard(
 ) {
     val localContext = LocalContext.current
     val isTv = remember(localContext) { DeviceUtils.isTv(localContext) }
+
+    // A title the viewer renamed reads under that name everywhere, including on
+    // the card's caption and the accessibility label that describes it. The name
+    // is looked up in the info sheet, and a card recomposes on every focus
+    // change, so it is kept until the title or the chosen language moves.
+    val title = remember(movie, TitleOverrides.language) { movie.displayName() }
 
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
@@ -78,7 +86,6 @@ fun MediaCard(
 
     Column(
         modifier = modifier
-            .tvFocusScale(scale)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             // `combinedClickable` already publishes a focus target; adding
             // `focusable` on top of it would create a second node and swallow
@@ -95,6 +102,10 @@ fun MediaCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                // The growth sits inside the focusable node. A focused card that
+                // scales the node itself also grows the bounds the lazy list is
+                // asked to reveal, so the page nudged on every arrow press.
+                .tvFocusScale(scale)
                 .then(
                     if (isFocused) {
                         Modifier.shadow(16.dp, RoundedCornerShape(14.dp), spotColor = CCloudColors.AccentRedGlow)
@@ -118,7 +129,7 @@ fun MediaCard(
                 ) {
                     AsyncImage(
                         model = movie.image,
-                        contentDescription = movie.title,
+                        contentDescription = title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -143,7 +154,7 @@ fun MediaCard(
                                 modifier = Modifier.size(11.dp)
                             )
                             Text(
-                                text = String.format("%.1f", movie.imdb),
+                                text = TextUtils.format("%.1f", movie.imdb),
                                 style = CCloudTypography.BadgeText,
                                 color = Color.White
                             )
@@ -188,7 +199,7 @@ fun MediaCard(
 
                     if (onRemove != null) {
                         RemoveBadge(
-                            contentDescription = "حذف ${movie.title}",
+                            contentDescription = "حذف $title",
                             onRemove = onRemove,
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
@@ -244,13 +255,13 @@ fun MediaCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = movie.title,
+                        text = title,
                         style = titleStyle,
                         color = CCloudColors.TextPrimary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         // Latin titles read away from the poster when flush right.
-                        textAlign = TextUtils.alignFor(movie.title)
+                        textAlign = TextUtils.alignFor(title)
                     )
                 }
             }

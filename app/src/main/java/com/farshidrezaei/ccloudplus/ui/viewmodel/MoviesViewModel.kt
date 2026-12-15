@@ -1,6 +1,7 @@
 package com.farshidrezaei.ccloudplus.ui.viewmodel
 
 import com.farshidrezaei.ccloudplus.core.utils.isPlayable
+import com.farshidrezaei.ccloudplus.core.utils.matchesAudio
 import com.farshidrezaei.ccloudplus.data.model.*
 import com.farshidrezaei.ccloudplus.data.repository.MovieRepository
 
@@ -18,8 +19,10 @@ open class MoviesViewModel : BaseMediaListViewModel<Movie>() {
             .filter { it.isPlayable() && (it.cover.isNotBlank() || it.image.isNotBlank()) }
             .take(6)
 
+    // The filtered list is the answer on its own: falling back to the unfiltered
+    // feed whenever a filter excluded everything made that filter look ignored.
     val movies: List<Movie>
-        get() = filteredItems.ifEmpty { allItems }
+        get() = filteredItems
 
     override suspend fun fetchItems(page: Int, genreId: Int, filterType: FilterType): List<Movie> {
         return repository.getMovies(page = page, genreId = genreId, filterType = filterType)
@@ -27,6 +30,7 @@ open class MoviesViewModel : BaseMediaListViewModel<Movie>() {
 
     override fun matchesFilter(item: Movie, filter: AdvancedFilter): Boolean {
         if (filter.minImdb > 0f && item.imdb < filter.minImdb) return false
+        if (!item.matchesAudio(filter.audioType)) return false
         return when (filter.era) {
             ReleaseEra.Y2024_PLUS -> item.year >= 2024
             ReleaseEra.Y2020_2023 -> item.year in 2020..2023

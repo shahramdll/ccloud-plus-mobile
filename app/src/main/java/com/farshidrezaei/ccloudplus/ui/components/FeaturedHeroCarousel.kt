@@ -45,6 +45,9 @@ import com.farshidrezaei.ccloudplus.core.theme.CCloudColors
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTypography
 import com.farshidrezaei.ccloudplus.core.utils.DescriptionUtils
 import com.farshidrezaei.ccloudplus.core.utils.DeviceUtils
+import com.farshidrezaei.ccloudplus.core.utils.displayName
+import com.farshidrezaei.ccloudplus.core.utils.TextUtils
+import com.farshidrezaei.ccloudplus.core.utils.TitleOverrides
 import com.farshidrezaei.ccloudplus.data.model.Movie
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -293,7 +296,7 @@ private fun HeroArtwork(
 
         Image(
             painter = painter,
-            contentDescription = movie.title,
+            contentDescription = remember(movie, TitleOverrides.language) { movie.displayName() },
             contentScale = ContentScale.FillBounds,
             modifier = Modifier
                 .size(cardWidth, cardHeight)
@@ -315,6 +318,9 @@ private fun HeroOverlayPage(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val backdrop = if (movie.cover.isNotBlank()) movie.cover else movie.image
+    // The page is recomposed while it slides, so the name is resolved once per
+    // title instead of on every frame of the transition.
+    val shownTitle = remember(movie, TitleOverrides.language) { movie.displayName() }
 
     Box(
         modifier = Modifier
@@ -346,7 +352,7 @@ private fun HeroOverlayPage(
 
         AsyncImage(
             model = backdrop,
-            contentDescription = movie.title,
+            contentDescription = shownTitle,
             contentScale = ContentScale.Fit,
             modifier = Modifier.fillMaxSize()
         )
@@ -387,6 +393,10 @@ private fun HeroInfoPanel(
     onPreviousPage: (() -> Unit)? = null,
     onNextPage: (() -> Unit)? = null
 ) {
+    // The panel is recomposed while the hero slides, so the name is resolved
+    // once per title instead of on every frame of the transition.
+    val shownTitle = remember(movie, TitleOverrides.language) { movie.displayName() }
+
     Column(
         modifier = modifier,
         verticalArrangement = if (centerContent) Arrangement.Center else Arrangement.Bottom
@@ -414,7 +424,7 @@ private fun HeroInfoPanel(
                         modifier = Modifier.size(12.dp)
                     )
                     Text(
-                        text = String.format("%.1f", movie.imdb),
+                        text = TextUtils.format("%.1f", movie.imdb),
                         style = CCloudTypography.BadgeText,
                         color = Color.Black
                     )
@@ -444,7 +454,7 @@ private fun HeroInfoPanel(
 
         // Title
         Text(
-            text = movie.title,
+            text = shownTitle,
             style = CCloudTypography.HeroTitle,
             // The banner stays dark in both themes, so the title must not
             // follow the (possibly light) palette.
