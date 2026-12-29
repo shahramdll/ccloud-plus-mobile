@@ -21,6 +21,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,6 +56,8 @@ import com.farshidrezaei.ccloudplus.player.VideoPlayerActivity
 import com.farshidrezaei.ccloudplus.ui.components.ExpandableSynopsis
 import com.farshidrezaei.ccloudplus.ui.components.KeepInitialTvFocus
 import com.farshidrezaei.ccloudplus.ui.components.RequestInitialTvFocus
+import com.farshidrezaei.ccloudplus.ui.components.SimilarTitlesRow
+import com.farshidrezaei.ccloudplus.ui.components.rememberSimilarMovies
 import com.farshidrezaei.ccloudplus.ui.components.TvDetailAction
 import com.farshidrezaei.ccloudplus.ui.components.TvDetailActions
 import com.farshidrezaei.ccloudplus.ui.components.TvDetailHero
@@ -61,6 +65,7 @@ import com.farshidrezaei.ccloudplus.ui.components.TvInlinePill
 import com.farshidrezaei.ccloudplus.ui.components.TvQualityChip
 import com.farshidrezaei.ccloudplus.ui.components.TagChipRow
 import com.farshidrezaei.ccloudplus.ui.navigation.AppScreens
+import kotlinx.serialization.json.Json
 
 private enum class MovieDetailTab(val title: String) {
     ABOUT("درباره فیلم"),
@@ -68,17 +73,45 @@ private enum class MovieDetailTab(val title: String) {
     SPECS("مشخصات")
 }
 
+private val detailJson = Json { ignoreUnknownKeys = true }
+
+/**
+ * The film the page describes, kept in the navigation state.
+ *
+ * A title reaches this page as a file on disk, and the disk keeps one film's file at a
+ * time: opening a similar title from the shelf below overwrites the record of the one
+ * being read. The page therefore hands the object it already loaded to the back stack,
+ * so coming back lands on a page that still knows its own film instead of a notice
+ * that its information is gone.
+ */
+private val MovieDetailSaver = Saver<Movie?, String>(
+    save = { movie ->
+        movie?.let { runCatching { detailJson.encodeToString(Movie.serializer(), it) }.getOrNull() }
+            .orEmpty()
+    },
+    restore = { saved ->
+        saved.takeIf { it.isNotBlank() }
+            ?.let { runCatching { detailJson.decodeFromString(Movie.serializer(), it) }.getOrNull() }
+    }
+)
+
 @Composable
 fun SingleMovieScreen(
     movieId: Int,
     navController: NavController
 ) {
     val context = LocalContext.current
-    var movie by remember { mutableStateOf<Movie?>(null) }
-    var isLoading by remember { mutableStateOf(true) }
+    var movie by rememberSaveable(stateSaver = MovieDetailSaver) { mutableStateOf<Movie?>(null) }
+    // A page that comes back still holding its film has nothing to wait for.
+    var isLoading by remember { mutableStateOf(movie == null) }
+    val similarMovies = rememberSimilarMovies(movie)
 
     LaunchedEffect(movieId) {
-        movie = StorageUtils.loadMovieFromFile(context, movieId)
+        // The restored title is read from the navigation state, so the overwritten
+        // file is only asked for on the way in.
+        if (movie == null) {
+            movie = StorageUtils.loadMovieFromFile(context, movieId)
+        }
         isLoading = false
     }
 
@@ -98,6 +131,7 @@ fun SingleMovieScreen(
             movie != null -> {
                 MovieDetailContent(
                     movie = movie!!,
+                    similarMovies = similarMovies,
                     onBackClick = { navController.popBackStack() },
                     // A tag on the page is a question to the catalogue: the genre
                     // opens the filtered list, a name opens its search.
@@ -116,6 +150,12 @@ fun SingleMovieScreen(
                             putExtra("media_poster", movie!!.image)
                         }
                         context.startActivity(intent)
+                    },
+                    // A related film opens the way every other card in the app does:
+                    // its own record is written first, because the page reads a file.
+                    onSimilarClick = { similar ->
+                        StorageUtils.saveMovieToFile(context, similar)
+                        navController.navigate(AppScreens.SingleMovie.createRoute(similar.id))
                     }
                 )
             }
@@ -152,10 +192,12 @@ fun SingleMovieScreen(
 @Composable
 private fun MovieDetailContent(
     movie: Movie,
+    similarMovies: List<Movie>,
     onBackClick: () -> Unit,
     onGenreClick: (Genre) -> Unit,
     onPersonClick: (String) -> Unit,
-    onPlaySource: (Source) -> Unit
+    onPlaySource: (Source) -> Unit,
+    onSimilarClick: (Movie) -> Unit
 ) {
     val context = LocalContext.current
 
@@ -164,10 +206,12 @@ private fun MovieDetailContent(
     if (remember(context) { DeviceUtils.isTv(context) }) {
         TvMovieDetailContent(
             movie = movie,
+            similarMovies = similarMovies,
             onBackClick = onBackClick,
             onGenreClick = onGenreClick,
             onPersonClick = onPersonClick,
-            onPlaySource = onPlaySource
+            onPlaySource = onPlaySource,
+            onSimilarClick = onSimilarClick
         )
         return
     }
@@ -555,7 +599,7 @@ private fun MovieDetailContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .padding(bottom = 36.dp)
+                .padding(bottom = 12.dp)
         ) {
             when (selectedTab) {
                 MovieDetailTab.ABOUT -> {
@@ -676,6 +720,17 @@ private fun MovieDetailContent(
                 }
             }
         }
+
+        // 5. What to watch after this one: the films that share its genre.
+        SimilarTitlesRow(
+            title = "فیلم‌های مشابه",
+            items = similarMovies,
+            cardOf = { it },
+            onItemClick = onSimilarClick,
+            modifier = Modifier.padding(top = 12.dp)
+        )
+
+        Spacer(modifier = Modifier.height(36.dp))
     }
 }
 
@@ -823,10 +878,12 @@ private fun SpecRowCard(
 @Composable
 private fun TvMovieDetailContent(
     movie: Movie,
+    similarMovies: List<Movie>,
     onBackClick: () -> Unit,
     onGenreClick: (Genre) -> Unit,
     onPersonClick: (String) -> Unit,
-    onPlaySource: (Source) -> Unit
+    onPlaySource: (Source) -> Unit,
+    onSimilarClick: (Movie) -> Unit
 ) {
     val context = LocalContext.current
     var isFavorite by remember { mutableStateOf(StorageUtils.isFavorite(context, movie.id, "movie")) }
@@ -1005,6 +1062,17 @@ private fun TvMovieDetailContent(
                     .padding(start = 32.dp, end = 32.dp, top = 16.dp)
             )
         }
+
+        // The shelf closes the page the way a Home shelf opens a next film, so the
+        // remote walks out of this title into one of the same kind.
+        SimilarTitlesRow(
+            title = "فیلم‌های مشابه",
+            items = similarMovies,
+            cardOf = { it },
+            onItemClick = onSimilarClick,
+            modifier = Modifier.padding(top = 32.dp),
+            contentPadding = 32.dp
+        )
 
         Spacer(modifier = Modifier.height(48.dp))
     }

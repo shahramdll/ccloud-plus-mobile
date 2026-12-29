@@ -628,6 +628,25 @@ object StorageUtils {
         }
     }
 
+    /**
+     * Episodes of one series the viewer has opened at least once.
+     *
+     * The series page ticks them and the player's episode list ticks them too, so
+     * both need the whole set at once instead of one lookup per episode.
+     */
+    fun watchedEpisodeIds(context: Context, seriesId: Int): Set<Int> {
+        if (seriesId <= 0) return emptySet()
+        return try {
+            loadAllWatchedEpisodes(context)
+                .filter { it.seriesId == seriesId }
+                .map { it.episodeId }
+                .toSet()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error loading watched episodes of series $seriesId", e)
+            emptySet()
+        }
+    }
+
     // Continue Watching Functions
     fun savePlaybackPosition(
         context: Context,
@@ -651,15 +670,6 @@ object StorageUtils {
             val items = getContinueWatchingList(context).toMutableList()
             items.removeAll { it.id == id && it.type == type }
 
-            // A film whose end was reached has nothing left to continue, so it
-            // leaves the row. A series keeps its place: one part ending is not
-            // the show ending, and a viewer in his third episode of a long
-            // series would lose the whole show because he finished that part.
-            if (finished && type != "series") {
-                writeContinueWatching(context, items)
-                return
-            }
-
             val item = ContinueWatchingItem(
                 id = id,
                 type = type,
@@ -673,6 +683,12 @@ object StorageUtils {
                 episodeId = episodeId,
                 seasonNumber = seasonNumber,
                 episodeNumber = episodeNumber,
+                // A film watched through stays in the history as the record that it
+                // was seen; only the home row, which promises a continuation, hides
+                // it. A series is never finished: one part ending is not the show
+                // ending, and a viewer in his third episode of a long series would
+                // lose the whole show because he finished that part.
+                finished = finished && type != "series",
                 timestamp = System.currentTimeMillis()
             )
             items.add(0, item)
@@ -703,6 +719,15 @@ object StorageUtils {
     }
 
     /**
+     * The history minus the films whose end was reached: what home's continue row
+     * shows. The watched page still lists everything, because a finished film is
+     * the one thing a history is meant to remember.
+     */
+    fun getResumeWatchingList(context: Context): List<ContinueWatchingItem> {
+        return getContinueWatchingList(context).filterNot { it.finished }
+    }
+
+    /**
      * Position a title should resume from when the player is opened without an
      * explicit `seek_to`.
      *
@@ -720,6 +745,8 @@ object StorageUtils {
         if (mediaId <= 0) return 0L
         val item = getContinueWatchingList(context)
             .firstOrNull { it.id == mediaId && it.type == mediaType } ?: return 0L
+        // Replaying a film that was seen through starts from its first frame.
+        if (item.finished) return 0L
         if (mediaType == "series" && (videoUrl == null || item.videoUrl != videoUrl)) return 0L
         return item.positionMs
     }

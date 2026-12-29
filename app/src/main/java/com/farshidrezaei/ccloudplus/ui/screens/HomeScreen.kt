@@ -64,6 +64,7 @@ import com.farshidrezaei.ccloudplus.core.utils.isHollywood
 import com.farshidrezaei.ccloudplus.core.utils.isPlayable
 import com.farshidrezaei.ccloudplus.core.utils.primaryOrigin
 import com.farshidrezaei.ccloudplus.data.model.ContinueWatchingItem
+import com.farshidrezaei.ccloudplus.data.model.CountryFilter
 import com.farshidrezaei.ccloudplus.data.model.MediaSection
 import com.farshidrezaei.ccloudplus.data.model.Movie
 import com.farshidrezaei.ccloudplus.data.model.Series
@@ -83,7 +84,9 @@ import com.farshidrezaei.ccloudplus.ui.viewmodel.MoviesViewModel
 import com.farshidrezaei.ccloudplus.ui.viewmodel.SeriesViewModel
 import com.farshidrezaei.ccloudplus.ui.viewmodel.TopMoviesViewModel
 import com.farshidrezaei.ccloudplus.ui.viewmodel.TopSeriesViewModel
+import com.farshidrezaei.ccloudplus.ui.viewmodel.UpdatedSeriesViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -91,19 +94,28 @@ import kotlinx.coroutines.withContext
 // filled from a single page without repeating posters.
 private const val HOME_RANKED_PAGES = 2
 
-// Index the ranked shelves start at: top bar, banner, continue watching and then
-// the recommendation row, the first one reading the rating feed. Reaching that far
-// down is what asks for the second rating page. The two Hollywood newest-first
-// rows sit behind the recommendation row, so they do not move this count; the top
-// bar is only emitted on a phone, which is why a TV shifts it up by one.
+// Scroll depth at which the shelves below the updated-series rows begin: top bar,
+// banner, continue watching and then those two rows, which fetch their own pages.
+// Reaching this depth is what asks for the second rating page and for the extra
+// pages of the newest feed, because everything below it is built from a wider
+// window than a single page. The top bar is only emitted on a phone, which is why a
+// TV shifts the count up by one.
 private const val HOME_RANKED_SHELF_TRIGGER = 3
 
-// A Hollywood newest-first row is the /created/ feed narrowed to American titles,
-// and only a fraction of the newest additions are American - one page left the
-// series row with four cards. Keep asking until the row can fill, then stop: past
-// this ceiling a short row is what the catalogue holds, not a loading bug.
-private const val HOME_NEWEST_SHELF_CARDS = 10
-private const val HOME_NEWEST_SHELF_MAX_PAGES = 4
+// A row that picks the American titles out of a feed cannot fill from one page:
+// only a fraction of the newest additions are American, and the updated collection
+// is mostly Asian productions, so one page left the newest series row with four
+// cards. Keep asking until the row can fill, then stop - past this ceiling a short
+// row is what the catalogue holds, not a loading bug.
+private const val HOME_SLICED_SHELF_CARDS = 10
+private const val HOME_SLICED_SHELF_MAX_PAGES = 4
+
+// The updated-series rows sit at the top of the page, above the depth the other
+// shelves have to reach before they are widened, so waiting for a scroll would
+// leave the Hollywood row at three cards in front of the viewer. It chains its own
+// pages instead, one beat after the previous answer lands: nothing is asked for in
+// front of the first frame, and the row fills while it is being looked at.
+private const val HOME_UPDATED_SHELF_PAGE_DELAY_MS = 1200L
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -112,7 +124,8 @@ fun HomeScreen(
     moviesViewModel: MoviesViewModel = viewModel(),
     seriesViewModel: SeriesViewModel = viewModel(),
     topMoviesViewModel: TopMoviesViewModel = viewModel(),
-    topSeriesViewModel: TopSeriesViewModel = viewModel()
+    topSeriesViewModel: TopSeriesViewModel = viewModel(),
+    updatedSeriesViewModel: UpdatedSeriesViewModel = viewModel()
 ) {
     val context = LocalContext.current
     val isTv = remember { DeviceUtils.isTv(context) }
@@ -120,6 +133,7 @@ fun HomeScreen(
     val movies = moviesViewModel.movies
     val featuredMovies = moviesViewModel.featuredItems
     val series = seriesViewModel.seriesList
+    val updatedFeed = updatedSeriesViewModel.seriesList
     val isLoading = moviesViewModel.isLoading && seriesViewModel.isLoading
     val error = moviesViewModel.error ?: seriesViewModel.error
 
@@ -173,10 +187,28 @@ fun HomeScreen(
             .take(10)
     }
 
-    // Widening those two rows means more pages of the newest feed, and asking for
-    // them in front of the first frame is what made Home slow to open on a TV box.
-    // They wait for the same scroll depth as the ranked shelves, which sit just
-    // below them, and each stops as soon as its own row can fill.
+    // Both updated-series rows read the catalogue's own updated-series collection,
+    // the genre a card already prints as its tag, instead of guessing at it: no
+    // list item, season or episode carries an update date, so that curated
+    // collection is the only real signal of what the site has just added episodes
+    // to. The American slice sits above the rest of the collection and keeps what
+    // it shows, so no poster appears in two rows at once.
+    val updatedHollywoodSeries = remember(updatedFeed) {
+        updatedFeed.distinctBy { it.id }
+            .filter { it.isHollywood() }
+            .take(10)
+    }
+    val updatedSeries = remember(updatedFeed, updatedHollywoodSeries) {
+        val taken = updatedHollywoodSeries.map { it.id }.toSet()
+        updatedFeed.distinctBy { it.id }
+            .filter { it.id !in taken }
+            .take(10)
+    }
+
+    // Widening a narrowed row means more pages, and asking for them in front of
+    // the first frame is what made Home slow to open on a TV box. They wait for the
+    // same scroll depth as the ranked shelves, and a feed is asked for once even
+    // when two rows read it.
     LaunchedEffect(
         nearRankedShelves,
         latestHollywoodMovies.size,
@@ -184,8 +216,8 @@ fun HomeScreen(
         moviesViewModel.canLoadMore
     ) {
         if (nearRankedShelves &&
-            latestHollywoodMovies.size < HOME_NEWEST_SHELF_CARDS &&
-            moviesViewModel.currentPage < HOME_NEWEST_SHELF_MAX_PAGES
+            latestHollywoodMovies.size < HOME_SLICED_SHELF_CARDS &&
+            moviesViewModel.currentPage < HOME_SLICED_SHELF_MAX_PAGES
         ) {
             moviesViewModel.loadMore()
         }
@@ -197,10 +229,21 @@ fun HomeScreen(
         seriesViewModel.canLoadMore
     ) {
         if (nearRankedShelves &&
-            latestHollywoodSeries.size < HOME_NEWEST_SHELF_CARDS &&
-            seriesViewModel.currentPage < HOME_NEWEST_SHELF_MAX_PAGES
+            latestHollywoodSeries.size < HOME_SLICED_SHELF_CARDS &&
+            seriesViewModel.currentPage < HOME_SLICED_SHELF_MAX_PAGES
         ) {
             seriesViewModel.loadMore()
+        }
+    }
+    LaunchedEffect(
+        updatedSeriesViewModel.currentPage,
+        updatedHollywoodSeries.size
+    ) {
+        if (updatedHollywoodSeries.size < HOME_SLICED_SHELF_CARDS &&
+            updatedSeriesViewModel.currentPage < HOME_SLICED_SHELF_MAX_PAGES
+        ) {
+            delay(HOME_UPDATED_SHELF_PAGE_DELAY_MS)
+            updatedSeriesViewModel.loadMore()
         }
     }
 
@@ -233,19 +276,17 @@ fun HomeScreen(
             .take(10)
     }
 
-    // "پیشنهادهای اختصاصی" is the next tier of the same ranking: high-rated
-    // titles the rows above did not already show.
-    val recommendedMovies = remember(rankedMovies, hollywoodMovies, topMovies) {
-        val taken = (hollywoodMovies + topMovies).map { it.id }.toSet()
-        rankedMovies.distinctBy { it.id }
-            .filter { it.isPlayable() && it.id !in taken }
-            .sortedByDescending { it.imdb }
-            .take(10)
-    }
+    // "پیشنهادهای اختصاصی" was this tier of the ranking; the updated-series rows above
+    // took its place, so the rating feed now stops handing out titles after the two
+    // rows that follow Hollywood.
 
     // Reading the row is a file read plus a JSON parse, and a TV box reads its
     // flash slowly: on the UI thread it pushed back the first frame of Home and
     // hitched on every return from the player.
+    //
+    // The row is the resume list rather than the whole history: a film whose end
+    // was reached has nothing left to continue, so it stays on the watched page
+    // and leaves here.
     val scope = rememberCoroutineScope()
     var continueWatchingList by remember {
         mutableStateOf<List<ContinueWatchingItem>>(emptyList())
@@ -254,7 +295,7 @@ fun HomeScreen(
 
     LaunchedEffect(continueWatchingRevision) {
         continueWatchingList = withContext(Dispatchers.IO) {
-            StorageUtils.getContinueWatchingList(context)
+            StorageUtils.getResumeWatchingList(context)
         }
     }
 
@@ -304,6 +345,7 @@ fun HomeScreen(
                         seriesViewModel.retry()
                         topMoviesViewModel.retry()
                         topSeriesViewModel.retry()
+                        updatedSeriesViewModel.retry()
                     }
                 )
             }
@@ -318,6 +360,7 @@ fun HomeScreen(
                         // reload them too or they would keep the old ranking.
                         topMoviesViewModel.refresh()
                         topSeriesViewModel.refresh()
+                        updatedSeriesViewModel.refresh()
                         continueWatchingRevision++
                     },
                     modifier = Modifier.fillMaxSize()
@@ -406,7 +449,7 @@ fun HomeScreen(
                                                 StorageUtils.removeContinueWatching(
                                                     context, item.id, item.type
                                                 )
-                                                StorageUtils.getContinueWatchingList(context)
+                                                StorageUtils.getResumeWatchingList(context)
                                             }
                                             continueWatchingList = rest
                                         }
@@ -415,27 +458,56 @@ fun HomeScreen(
                             }
                         }
 
-                        // 4. Exclusive Recommendations (پیشنهادهای اختصاصی)
-                        if (recommendedMovies.isNotEmpty()) {
+                        // 4. Updated Hollywood Series (سریال‌های بروز شده هالیوود)
+                        if (updatedHollywoodSeries.isNotEmpty()) {
                             item {
-                                MediaHorizontalRow(
-                                    title = "پیشنهادهای اختصاصی",
-                                    items = recommendedMovies,
+                                SeriesHorizontalRow(
+                                    title = "سریال‌های بروز شده هالیوود",
+                                    items = updatedHollywoodSeries,
                                     isTv = isTv,
-                                    onItemClick = { movie ->
-                                        StorageUtils.saveMovieToFile(context, movie)
-                                        navController.navigate(AppScreens.SingleMovie.createRoute(movie.id))
+                                    onItemClick = { s ->
+                                        StorageUtils.saveSeriesToFile(context, s)
+                                        navController.navigate(AppScreens.SingleSeries.createRoute(s.id))
                                     },
+                                    // The row is one collection cut to American
+                                    // titles, so the page it opens carries both: the
+                                    // genre route reaches the collection and the origin
+                                    // argument keeps the row's own country lit.
                                     onMoreClick = {
                                         navController.navigate(
-                                            AppScreens.MoviesSection.createRoute(MediaSection.TOP)
+                                            AppScreens.SeriesGenre.createRoute(
+                                                UpdatedSeriesViewModel.UPDATED_SERIES_GENRE_ID,
+                                                CountryFilter.USA_ID
+                                            )
                                         )
                                     }
                                 )
                             }
                         }
 
-                        // 5. Latest Hollywood Movies (جدیدترین فیلم‌های هالیوود)
+                        // 5. Updated Series (سریال‌های بروز شده)
+                        if (updatedSeries.isNotEmpty()) {
+                            item {
+                                SeriesHorizontalRow(
+                                    title = "سریال‌های بروز شده",
+                                    items = updatedSeries,
+                                    isTv = isTv,
+                                    onItemClick = { s ->
+                                        StorageUtils.saveSeriesToFile(context, s)
+                                        navController.navigate(AppScreens.SingleSeries.createRoute(s.id))
+                                    },
+                                    onMoreClick = {
+                                        navController.navigate(
+                                            AppScreens.SeriesGenre.createRoute(
+                                                UpdatedSeriesViewModel.UPDATED_SERIES_GENRE_ID
+                                            )
+                                        )
+                                    }
+                                )
+                            }
+                        }
+
+                        // 6. Latest Hollywood Movies (جدیدترین فیلم‌های هالیوود)
                         if (latestHollywoodMovies.isNotEmpty()) {
                             item {
                                 MediaHorizontalRow(
@@ -448,14 +520,16 @@ fun HomeScreen(
                                     },
                                     onMoreClick = {
                                         navController.navigate(
-                                            AppScreens.MoviesSection.createRoute(MediaSection.LATEST_HOLLYWOOD)
+                                            AppScreens.MoviesSection.createRoute(
+                                                MediaSection.LATEST, CountryFilter.USA_ID
+                                            )
                                         )
                                     }
                                 )
                             }
                         }
 
-                        // 6. Latest Hollywood Series (جدیدترین سریال‌های هالیوود)
+                        // 7. Latest Hollywood Series (جدیدترین سریال‌های هالیوود)
                         if (latestHollywoodSeries.isNotEmpty()) {
                             item {
                                 SeriesHorizontalRow(
@@ -468,14 +542,16 @@ fun HomeScreen(
                                     },
                                     onMoreClick = {
                                         navController.navigate(
-                                            AppScreens.SeriesSection.createRoute(MediaSection.LATEST_HOLLYWOOD)
+                                            AppScreens.SeriesSection.createRoute(
+                                                MediaSection.LATEST, CountryFilter.USA_ID
+                                            )
                                         )
                                     }
                                 )
                             }
                         }
 
-                        // 7. Latest Movies (جدیدترین فیلم‌ها)
+                        // 8. Latest Movies (جدیدترین فیلم‌ها)
                         if (latestMovies.isNotEmpty()) {
                             item {
                                 MediaHorizontalRow(
@@ -495,7 +571,7 @@ fun HomeScreen(
                             }
                         }
 
-                        // 8. Latest TV Series (جدیدترین سریال‌ها)
+                        // 9. Latest TV Series (جدیدترین سریال‌ها)
                         if (latestSeries.isNotEmpty()) {
                             item {
                                 SeriesHorizontalRow(
@@ -515,7 +591,7 @@ fun HomeScreen(
                             }
                         }
 
-                        // 9. Top Hollywood Movies (برترین فیلم‌های هالیوود)
+                        // 10. Top Hollywood Movies (برترین فیلم‌های هالیوود)
                         if (hollywoodMovies.isNotEmpty()) {
                             item {
                                 MediaHorizontalRow(
@@ -528,14 +604,16 @@ fun HomeScreen(
                                     },
                                     onMoreClick = {
                                         navController.navigate(
-                                            AppScreens.MoviesSection.createRoute(MediaSection.HOLLYWOOD)
+                                            AppScreens.MoviesSection.createRoute(
+                                                MediaSection.TOP, CountryFilter.USA_ID
+                                            )
                                         )
                                     }
                                 )
                             }
                         }
 
-                        // 10. Top Hollywood Series (برترین سریال‌های هالیوود)
+                        // 11. Top Hollywood Series (برترین سریال‌های هالیوود)
                         if (hollywoodSeries.isNotEmpty()) {
                             item {
                                 SeriesHorizontalRow(
@@ -548,14 +626,16 @@ fun HomeScreen(
                                     },
                                     onMoreClick = {
                                         navController.navigate(
-                                            AppScreens.SeriesSection.createRoute(MediaSection.HOLLYWOOD)
+                                            AppScreens.SeriesSection.createRoute(
+                                                MediaSection.TOP, CountryFilter.USA_ID
+                                            )
                                         )
                                     }
                                 )
                             }
                         }
 
-                        // 11. Top Movies (برترین فیلم‌ها)
+                        // 12. Top Movies (برترین فیلم‌ها)
                         if (topMovies.isNotEmpty()) {
                             item {
                                 MediaHorizontalRow(
@@ -575,7 +655,7 @@ fun HomeScreen(
                             }
                         }
 
-                        // 12. Top TV Series (برترین سریال‌ها)
+                        // 13. Top TV Series (برترین سریال‌ها)
                         if (topSeries.isNotEmpty()) {
                             item {
                                 SeriesHorizontalRow(

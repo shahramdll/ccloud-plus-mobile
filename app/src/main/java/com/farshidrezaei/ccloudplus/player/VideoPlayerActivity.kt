@@ -40,11 +40,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -65,6 +69,7 @@ import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SubtitlesOff
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -92,13 +97,16 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.res.ResourcesCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -112,6 +120,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import com.farshidrezaei.ccloudplus.MainActivity
+import com.farshidrezaei.ccloudplus.R
 import com.farshidrezaei.ccloudplus.data.model.Season
 import com.farshidrezaei.ccloudplus.data.model.SubtitleSettings
 import com.farshidrezaei.ccloudplus.data.model.VideoPlayerSettings
@@ -127,6 +136,7 @@ import com.farshidrezaei.ccloudplus.core.theme.FontManager
 import com.farshidrezaei.ccloudplus.core.theme.TvDimens
 import com.farshidrezaei.ccloudplus.core.theme.Typography
 import com.farshidrezaei.ccloudplus.ui.components.RequestInitialTvFocus
+import com.farshidrezaei.ccloudplus.ui.components.EpisodeWatchedTick
 import com.farshidrezaei.ccloudplus.ui.components.TvFocusIndication
 import com.farshidrezaei.ccloudplus.ui.components.TvTextButton
 import com.farshidrezaei.ccloudplus.ui.components.tvFocusFrame
@@ -135,6 +145,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 // Extension function to set subtitle text size on PlayerView
 fun PlayerView.setSubtitleTextSize(spSize: Float) {
@@ -171,6 +182,18 @@ fun PlayerView.setSubtitleColors(settings: SubtitleSettings, typeface: Typeface?
     // This is a known limitation of ExoPlayer's subtitle rendering system.
 }
 
+/**
+ * One caption step asked for by the remote's number keys.
+ *
+ * [id] is what makes two presses of the same key two observations of the state;
+ * the deltas name what moves: the gap under the captions, and their timing.
+ */
+data class SubtitleNudge(
+    val id: Int,
+    val positionDeltaPercent: Int = 0,
+    val syncDeltaMs: Long = 0L
+)
+
 class VideoPlayerActivity : ComponentActivity() {
     companion object {
         const val EXTRA_VIDEO_URL = "video_url"
@@ -193,6 +216,10 @@ class VideoPlayerActivity : ComponentActivity() {
         internal const val PLAYLIST_MEDIA_ID = "media_id"
         internal const val PLAYLIST_SEASON_NUMBER = "season_number"
         internal const val PLAYLIST_EPISODE_NUMBER = "episode_number"
+
+        // The episode's own name, kept apart from the top-bar label because the
+        // player's episode list wants one line per part, not the series on it.
+        internal const val PLAYLIST_EPISODE_TITLE = "episode_title"
 
         const val REQUEST_WRITE_SETTINGS = 1001
 
@@ -253,6 +280,7 @@ class VideoPlayerActivity : ComponentActivity() {
                         putInt(PLAYLIST_MEDIA_ID, seriesId)
                         putInt(PLAYLIST_SEASON_NUMBER, seasonIndex + 1)
                         putInt(PLAYLIST_EPISODE_NUMBER, episodeIndex + 1)
+                        putString(PLAYLIST_EPISODE_TITLE, episode.title)
                     }
                 }
             }
@@ -332,6 +360,23 @@ class VideoPlayerActivity : ComponentActivity() {
 
     /** Bumped to ask the overlay to appear after a D-pad press on a bare video. */
     private var showControlsSignal by mutableIntStateOf(0)
+
+    /**
+     * Bumped by the remote's number keys. The captions belong to the film rather
+     * than to the overlay, so the switch itself lives in the composable that owns
+     * the track selector and only hears about the press.
+     */
+    private var subtitleToggleSignal by mutableIntStateOf(0)
+
+    /**
+     * The last caption step asked for by the remote's 7, 8, 9 and 2. The values
+     * themselves belong to the screen - one to the stored look, one to the running
+     * film - so the key handler only hands a step over and never reads them back.
+     */
+    private var subtitleNudge by mutableStateOf<SubtitleNudge?>(null)
+
+    /** Counter behind [subtitleNudge], so a repeated press is seen twice. */
+    private var subtitleNudgeId = 0
 
     /**
      * Step of the remote's fast-forward and rewind keys, read once in onCreate
@@ -437,6 +482,13 @@ class VideoPlayerActivity : ComponentActivity() {
                             onSeekBarFocusChanged = { seekBarFocused = it },
                             showControlsSignal = showControlsSignal,
                             interactionSignal = interactionSignal,
+                            subtitleToggleSignal = subtitleToggleSignal,
+                            subtitleNudge = subtitleNudge,
+                            // A series brings its whole list along, so the player can
+                            // show it beside the controls and jump to any part.
+                            episodes = episodePlaylist.value,
+                            currentEpisodeIndex = playlistIndex.value,
+                            onPlayEpisodeAt = { index -> playEpisode(index) },
                         ) { player ->
                             exoPlayer = player
                             playerInitialized = true
@@ -546,6 +598,43 @@ class VideoPlayerActivity : ComponentActivity() {
     // Handle TV remote control key events
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
         try {
+            // The captions own these number keys. They are handled ahead of the
+            // player and the overlay, because the question that brings a viewer to
+            // them - "why is this line in a language I cannot read?", "that one
+            // came a sentence too early" - arrives in the middle of a scene, not on
+            // a menu. None of them summons the overlay either: the caption is its
+            // own feedback, and a viewer who switched it off wants the picture back
+            // rather than a panel over it.
+            if (keyCode == android.view.KeyEvent.KEYCODE_0) {
+                if ((event?.repeatCount ?: 0) == 0) {
+                    subtitleToggleSignal++
+                }
+                return true
+            }
+
+            // Eight lifts the captions and two lowers them, the way the two ends of
+            // the keypad point up and down; seven drops them later and nine brings
+            // them forward, in the same steps as the dialog's own - and + buttons.
+            val positionStep = when (keyCode) {
+                android.view.KeyEvent.KEYCODE_8 -> SubtitleSettings.BOTTOM_PADDING_STEP_PERCENT
+                android.view.KeyEvent.KEYCODE_2 -> -SubtitleSettings.BOTTOM_PADDING_STEP_PERCENT
+                else -> 0
+            }
+            val syncStep = when (keyCode) {
+                android.view.KeyEvent.KEYCODE_7 -> SUBTITLE_SYNC_STEP_MS.toLong()
+                android.view.KeyEvent.KEYCODE_9 -> -SUBTITLE_SYNC_STEP_MS.toLong()
+                else -> 0L
+            }
+            if (positionStep != 0 || syncStep != 0L) {
+                // A held key repeats, and a caption sliding by two percent a dozen
+                // times a second cannot be stopped on the right line.
+                if ((event?.repeatCount ?: 0) == 0) {
+                    subtitleNudgeId++
+                    subtitleNudge = SubtitleNudge(subtitleNudgeId, positionStep, syncStep)
+                }
+                return true
+            }
+
             val player = exoPlayer
             if (player != null) {
                 // Playback keys act on the film and on nothing else: pressing
@@ -742,6 +831,17 @@ fun VideoPlayerScreen(
     onSeekBarFocusChanged: (Boolean) -> Unit = {},
     showControlsSignal: Int = 0,
     interactionSignal: Int = 0,
+    /** Bumped by the remote's zero; see [VideoPlayerActivity.subtitleToggleSignal]. */
+    subtitleToggleSignal: Int = 0,
+    /** A caption step from the remote's 7/8/9/2; see [VideoPlayerActivity.subtitleNudge]. */
+    subtitleNudge: SubtitleNudge? = null,
+    /**
+     * The series on screen, one bundle per part, and where this part sits in it. A
+     * film leaves them empty, and the player then shows no episode list at all.
+     */
+    episodes: List<Bundle> = emptyList(),
+    currentEpisodeIndex: Int = -1,
+    onPlayEpisodeAt: (Int) -> Unit = {},
     onPlayerReady: (ExoPlayer) -> Unit
 ) {
     val context = LocalContext.current
@@ -786,34 +886,6 @@ fun VideoPlayerScreen(
         listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f, 3.5f)
     }
     
-    // Load font settings
-    val fontSettings = remember(context) {
-        try {
-            StorageUtils.loadFontSettings(context)
-        } catch (e: Exception) {
-            com.farshidrezaei.ccloudplus.data.model.FontSettings.DEFAULT
-        }
-    }
-    
-    // Load custom font typeface
-    val customTypeface = remember(fontSettings.fontType) {
-        try {
-            when (fontSettings.fontType) {
-                com.farshidrezaei.ccloudplus.data.model.FontType.DEFAULT -> null
-                com.farshidrezaei.ccloudplus.data.model.FontType.VAZIRMATN -> {
-                    try {
-                        // Load the Vazirmatn font from assets
-                        Typeface.createFromAsset(context.assets, "font/vazirmatn_regular.ttf")
-                    } catch (e: Exception) {
-                        null
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            null
-        }
-    }
-    
     // Load video player settings (without affecting playback speed)
     val videoPlayerSettings = remember(context) {
         try {
@@ -841,6 +913,66 @@ fun VideoPlayerScreen(
             StorageUtils.saveSubtitleSettings(context, updated)
         } catch (e: Exception) {
             // A failed save must not interrupt playback.
+        }
+    }
+
+    /**
+     * The face the captions are drawn in. See [rememberSubtitleTypeface]: the
+     * dialog that offers the choice previews with the same value the film uses.
+     */
+    val subtitleTypeface = rememberSubtitleTypeface(context, subtitleSettings.fontKey)
+
+    /**
+     * Whether the captions are shown. Kept out of the settings file on purpose: a
+     * viewer who switched them off for one foreign-language title expects them back
+     * for the next one, and the track selection dialog has never persisted this.
+     */
+    var subtitlesEnabled by remember(trackSelector) { mutableStateOf(true) }
+
+    // Both the chip and the remote's zero end here, so the switch is written once.
+    val setSubtitlesEnabled: (Boolean) -> Unit = { enabled ->
+        subtitlesEnabled = enabled
+        try {
+            trackSelector?.let { selector ->
+                selector.setParameters(
+                    selector.buildUponParameters()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !enabled)
+                )
+            }
+        } catch (e: Exception) {
+            // A selector that refuses the change keeps the captions as they were.
+        }
+    }
+
+    LaunchedEffect(subtitleToggleSignal) {
+        // The first value is the starting state, not a press.
+        if (subtitleToggleSignal > 0) setSubtitlesEnabled(!subtitlesEnabled)
+    }
+
+    /**
+     * Whether this title carries captions at all, so the corner hint is never shown
+     * for a film that never had any. Sticky on purpose: a text track the viewer has
+     * just switched off may stop being reported as available, while the hint has to
+     * stay up exactly as long as the captions are off.
+     */
+    var hasSubtitleTracks by remember { mutableStateOf(false) }
+    LaunchedEffect(currentTracks) {
+        if (currentTracks.groups.any { it.type == C.TRACK_TYPE_TEXT }) {
+            hasSubtitleTracks = true
+        }
+    }
+
+    /**
+     * Parts of this series already opened. The list arrives with the playlist, so it
+     * is read once per title; the part that starts playing now is added to it here
+     * rather than re-read from disk.
+     */
+    var watchedEpisodeIds by remember(mediaId) { mutableStateOf(emptySet<Int>()) }
+    LaunchedEffect(mediaId) {
+        if (mediaId > 0 && mediaType == "series") {
+            watchedEpisodeIds = withContext(Dispatchers.IO) {
+                StorageUtils.watchedEpisodeIds(context, mediaId)
+            }
         }
     }
     
@@ -908,6 +1040,41 @@ fun VideoPlayerScreen(
         } catch (e: Exception) {
             // A failed refresh keeps the old timing on screen; the next press retries.
         }
+    }
+
+    /**
+     * The line the remote's number keys last changed. It fades on its own: a viewer
+     * who is tuning captions watches the film, not a readout.
+     */
+    var subtitleHudText by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(subtitleNudge) {
+        val nudge = subtitleNudge ?: return@LaunchedEffect
+        if (nudge.positionDeltaPercent != 0) {
+            val updated = (subtitleSettings.bottomPaddingPercent + nudge.positionDeltaPercent)
+                .coerceIn(
+                    SubtitleSettings.MIN_BOTTOM_PADDING_PERCENT,
+                    SubtitleSettings.MAX_BOTTOM_PADDING_PERCENT
+                )
+            // The gap belongs to the stored look, so captions lifted with the remote
+            // stay lifted for the next film as well.
+            if (updated != subtitleSettings.bottomPaddingPercent) {
+                applySubtitleSettings(subtitleSettings.copy(bottomPaddingPercent = updated))
+            }
+            subtitleHudText = "فاصله زیرنویس از پایین: ${updated}٪"
+        }
+        if (nudge.syncDeltaMs != 0L) {
+            val updated = (subtitleSyncMs + nudge.syncDeltaMs)
+                .coerceIn(-MAX_SUBTITLE_SYNC_MS.toLong(), MAX_SUBTITLE_SYNC_MS.toLong())
+            subtitleSyncMs = updated
+            subtitleHudText = "سینک زیرنویس: ${formatSubtitleSync(updated.toInt())}"
+        }
+    }
+
+    LaunchedEffect(subtitleHudText) {
+        if (subtitleHudText == null) return@LaunchedEffect
+        delay(SUBTITLE_HUD_SHOW_MS)
+        subtitleHudText = null
     }
     
     // Listen to track changes
@@ -998,18 +1165,27 @@ fun VideoPlayerScreen(
         try {
             exoPlayer?.playWhenReady = isPlaying
             
-            // Mark episode as watched when playback starts (only once)
-            if (isPlaying && !hasMarkedAsWatched && seriesId != null && seasonId != null && episodeId != null) {
-                try {
-                    val watchedEpisode = WatchedEpisode(
-                        seriesId = seriesId!!,
-                        seasonId = seasonId!!,
-                        episodeId = episodeId!!
-                    )
-                    StorageUtils.saveWatchedEpisode(context, watchedEpisode)
-                    hasMarkedAsWatched = true
-                } catch (e: Exception) {
-                    // Ignore storage errors
+            // Mark episode as watched when playback starts (only once). The season
+            // is part of the record but not needed for it: a series opened from a
+            // history card does not carry one, and the ticks only ever ask for the
+            // episode within its series.
+            if (isPlaying && !hasMarkedAsWatched && episodeId != null) {
+                val watchedSeriesId = seriesId ?: mediaId.takeIf { mediaType == "series" }
+                if (watchedSeriesId != null && watchedSeriesId > 0) {
+                    try {
+                        StorageUtils.saveWatchedEpisode(
+                            context,
+                            WatchedEpisode(
+                                seriesId = watchedSeriesId,
+                                seasonId = seasonId ?: 0,
+                                episodeId = episodeId!!
+                            )
+                        )
+                        hasMarkedAsWatched = true
+                        watchedEpisodeIds = watchedEpisodeIds + episodeId!!
+                    } catch (e: Exception) {
+                        // Ignore storage errors
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -1353,7 +1529,7 @@ fun VideoPlayerScreen(
                         // Apply subtitle settings to the player view
                         // Set subtitle styling with custom font
                         setSubtitleTextSize(subtitleSettings.textSize)
-                        setSubtitleColors(subtitleSettings, customTypeface)
+                        setSubtitleColors(subtitleSettings, subtitleTypeface)
                         setSubtitlePosition(subtitleSettings.bottomPaddingPercent)
                     }
                 } catch (e: Exception) {
@@ -1369,7 +1545,7 @@ fun VideoPlayerScreen(
                     if (playerView is PlayerView) {
                         playerView.resizeMode = resizeMode
                         playerView.setSubtitleTextSize(subtitleSettings.textSize)
-                        playerView.setSubtitleColors(subtitleSettings, customTypeface)
+                        playerView.setSubtitleColors(subtitleSettings, subtitleTypeface)
                         playerView.setSubtitlePosition(subtitleSettings.bottomPaddingPercent)
                     }
                 } catch (e: Exception) {
@@ -1432,6 +1608,11 @@ fun VideoPlayerScreen(
         
         // Custom controls overlay
         if (showControls) {
+            // A series parks its episode list on the right edge. The controls are
+            // then laid out in the space that is left of it rather than drawn
+            // under it, which keeps the seek bar the width it can be used at.
+            val showEpisodeRail = episodes.isNotEmpty()
+            val railWidth = if (isTv) 300.dp else 200.dp
             // The controls keep a left-to-right order whatever the system
             // language is: elapsed time belongs in the physical left corner
             // and the seek arrows in the same seats a media player always
@@ -1441,6 +1622,9 @@ fun VideoPlayerScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(Color.Black.copy(alpha = 0.5f))
+                        .then(
+                            if (showEpisodeRail) Modifier.padding(end = railWidth) else Modifier
+                        )
                 ) {
                     // Top bar with back button, video title and settings. It starts a
                     // little lower so the permanent progress strip owns the very top
@@ -1733,6 +1917,34 @@ fun VideoPlayerScreen(
                                 )
                             }
 
+                            Spacer(modifier = Modifier.width(4.dp))
+
+                            // Captions on and off. The remote's zero does the same
+                            // from behind this overlay, because the need for the
+                            // switch arrives in the middle of a line, not at a menu.
+                            PlayerChip(onClick = { setSubtitlesEnabled(!subtitlesEnabled) }) {
+                                Icon(
+                                    imageVector = if (subtitlesEnabled) {
+                                        Icons.Default.Subtitles
+                                    } else {
+                                        Icons.Default.SubtitlesOff
+                                    },
+                                    contentDescription = if (subtitlesEnabled) {
+                                        "خاموش کردن زیرنویس"
+                                    } else {
+                                        "روشن کردن زیرنویس"
+                                    },
+                                    tint = if (subtitlesEnabled) Color.White else Color.White.copy(alpha = 0.55f),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = if (subtitlesEnabled) "روشن" else "خاموش",
+                                    color = if (subtitlesEnabled) Color.White else Color.White.copy(alpha = 0.55f),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(horizontal = 4.dp)
+                                )
+                            }
+
                             Spacer(modifier = Modifier.width(8.dp))
 
                             // Aspect Ratio button
@@ -1768,6 +1980,25 @@ fun VideoPlayerScreen(
                                 fontFamily = FontManager.appFontFamily
                             )
                         }
+                    }
+                }
+
+                if (showEpisodeRail) {
+                    // A transparent frame, so the panel sits on the right edge
+                    // without painting over the controls beside it.
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.TopEnd
+                    ) {
+                        PlayerEpisodeRail(
+                            episodes = episodes,
+                            currentIndex = currentEpisodeIndex,
+                            watchedIds = watchedEpisodeIds,
+                            isTv = isTv,
+                            width = railWidth,
+                            onSelect = { index -> onPlayEpisodeAt(index) },
+                            modifier = Modifier.fillMaxHeight()
+                        )
                     }
                 }
             }
@@ -1835,6 +2066,59 @@ fun VideoPlayerScreen(
             }
         }
 
+        // Number-key readout. A moved caption is its own proof, but a sync step
+        // stays invisible until the next line, so the value the remote just changed
+        // is written where the eye already is: under the time strip, well clear of
+        // the caption band at the bottom of the frame.
+        subtitleHudText?.let { hud ->
+            Text(
+                text = hud,
+                color = Color.White,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontManager.appFontFamily,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 30.dp)
+                    .background(Color.Black.copy(alpha = 0.62f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            )
+        }
+
+        // Captions switched off although the film has them: a note in the corner, so
+        // the viewer knows the zero key is what brings them back. It cannot collide
+        // with a caption line, because it only appears while there is none drawn, and
+        // it steps aside while the overlay is up, since the chip says the same thing.
+        if (!subtitlesEnabled && hasSubtitleTracks && !showControls) {
+            // Pinned to the physical right corner, the way the controls are laid out
+            // left to right: "the corner by the end of the film" should not move over
+            // when the system language changes.
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(horizontal = 22.dp, vertical = 18.dp)
+                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SubtitlesOff,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "زیرنویس خاموش • 0",
+                        color = Color.White.copy(alpha = 0.85f),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontManager.appFontFamily
+                    )
+                }
+            }
+        }
+
         // Subtitle look dialog
         if (showSubtitleStyleDialog) {
             SubtitleStyleDialog(
@@ -1851,6 +2135,10 @@ fun VideoPlayerScreen(
             TrackSelectionDialog(
                 tracks = currentTracks,
                 trackSelector = trackSelector,
+                // The dialog switches the same text track the on/off control does, so
+                // a choice made here is reported back and the chip never shows a
+                // state the film has already left behind.
+                onSubtitlesEnabledChange = { subtitlesEnabled = it },
                 onDismiss = { showTrackSelectionDialog = false }
             )
         }
@@ -1913,6 +2201,34 @@ private fun PlayerIconButton(
     }
 }
 
+/**
+ * The platform face a subtitle font key names.
+ *
+ * Null asks for whatever the system draws. A face that cannot be loaded also
+ * leaves null, so a missing font costs the caption its style and nothing else.
+ * Both the running film and the dialog's own chips read this, so the setting can
+ * never preview one face and apply another.
+ */
+@Composable
+private fun rememberSubtitleTypeface(context: Context, fontKey: String): Typeface? =
+    remember(fontKey, context) {
+        try {
+            when (fontKey) {
+                SubtitleSettings.FONT_VAZIRMATN_BOLD ->
+                    ResourcesCompat.getFont(context, R.font.vazirmatn_bold)
+                SubtitleSettings.FONT_SYSTEM -> null
+                SubtitleSettings.FONT_SANS -> Typeface.SANS_SERIF
+                SubtitleSettings.FONT_SERIF -> Typeface.SERIF
+                SubtitleSettings.FONT_MONO -> Typeface.MONOSPACE
+                // An unknown key - one a newer build wrote - falls back to the face
+                // the app ships with rather than to the system's.
+                else -> ResourcesCompat.getFont(context, R.font.vazirmatn_regular)
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
 /** Small focusable pill used by the speed and aspect-ratio selectors. */
 @Composable
 private fun PlayerChip(
@@ -1947,10 +2263,149 @@ private fun PlayerChip(
     )
 }
 
+/**
+ * The parts of the series on screen, listed down the right edge.
+ *
+ * The viewer picks the next part here instead of leaving the film: each row says
+ * which part it is, carries a tick when it was opened before and reads as the one
+ * playing when it is. Choosing one hands a fresh intent to the activity, which is
+ * how the two arrows already reach a neighbour.
+ */
+@Composable
+private fun PlayerEpisodeRail(
+    episodes: List<Bundle>,
+    currentIndex: Int,
+    watchedIds: Set<Int>,
+    isTv: Boolean,
+    width: Dp,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(currentIndex, episodes.size) {
+        // Opening the tenth part should not show a list that starts at the first.
+        if (currentIndex in episodes.indices) listState.scrollToItem(currentIndex)
+    }
+
+    Column(
+        modifier = modifier
+            .width(width)
+            // The permanent time strip is drawn over the player, so the panel
+            // starts below it; the rounded edges make it read as one card.
+            .padding(top = 34.dp, bottom = 14.dp, end = 14.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.Black.copy(alpha = 0.72f))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = "قسمت‌ها",
+            style = MaterialTheme.typography.titleSmall,
+            color = Color.White,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontManager.appFontFamily
+        )
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            itemsIndexed(episodes) { index, entry ->
+                EpisodeRailItem(
+                    entry = entry,
+                    isCurrent = index == currentIndex,
+                    isWatched = entry.getInt(VideoPlayerActivity.PLAYLIST_ID) in watchedIds,
+                    isTv = isTv,
+                    onClick = { onSelect(index) }
+                )
+            }
+        }
+    }
+}
+
+/** One row of the player's episode list. */
+@Composable
+private fun EpisodeRailItem(
+    entry: Bundle,
+    isCurrent: Boolean,
+    isWatched: Boolean,
+    isTv: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(10.dp)
+    val season = entry.getInt(VideoPlayerActivity.PLAYLIST_SEASON_NUMBER)
+    val number = entry.getInt(VideoPlayerActivity.PLAYLIST_EPISODE_NUMBER)
+    val title = entry.getString(VideoPlayerActivity.PLAYLIST_EPISODE_TITLE).orEmpty()
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .tvFocusScale(if (focused) TvDimens.FocusScaleButton else 1f)
+            .clip(shape)
+            .background(
+                // The part that is playing is filled; the remote's stop only rings.
+                when {
+                    isCurrent -> CCloudColors.AccentRed
+                    focused -> CCloudColors.GlassSurfaceHover
+                    else -> CCloudColors.GlassSurface
+                }
+            )
+            .then(
+                if (focused) {
+                    Modifier.border(TvDimens.FocusBorderWidth, CCloudColors.GlassBorderFocus, shape)
+                } else Modifier
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = if (isTv) null else LocalIndication.current,
+                onClick = onClick
+            )
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+            Text(
+                text = if (season > 0) "فصل $season • قسمت $number" else "قسمت $number",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White,
+                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                fontFamily = FontManager.appFontFamily
+            )
+            if (title.isNotBlank()) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isCurrent) Color.White.copy(alpha = 0.85f) else CCloudColors.OnDarkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontFamily = FontManager.appFontFamily
+                )
+            }
+        }
+
+        EpisodeWatchedTick(
+            visible = isWatched,
+            size = 18.dp
+        )
+    }
+}
+
 @Composable
 fun TrackSelectionDialog(
     tracks: Tracks,
     trackSelector: DefaultTrackSelector?,
+    onSubtitlesEnabledChange: (Boolean) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val audioTrackGroups = remember(tracks) {
@@ -2154,6 +2609,7 @@ fun TrackSelectionDialog(
                                         trackSelector.buildUponParameters()
                                             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                                     )
+                                    onSubtitlesEnabledChange(false)
                                     showSubtitleDropdown = false
                                 }
                             )
@@ -2182,6 +2638,7 @@ fun TrackSelectionDialog(
                                                         TrackSelectionOverride(trackGroup.mediaTrackGroup, i)
                                                     )
                                             )
+                                            onSubtitlesEnabledChange(true)
                                             showSubtitleDropdown = false
                                         }
                                     )
@@ -2214,6 +2671,9 @@ private const val MAX_SUBTITLE_SYNC_MS = 10_000
 
 /** Quiet time after the last press before the track is re-read for a shift. */
 private const val SUBTITLE_SYNC_REFRESH_DELAY_MS = 500L
+
+/** How long the number-key readout is left under the time strip. */
+private const val SUBTITLE_HUD_SHOW_MS = 1600L
 
 /**
  * Signed label for the sync row: the sign is what the viewer reads first, and
@@ -2256,6 +2716,8 @@ fun SubtitleStyleDialog(
     onSyncChange: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
+
     AlertDialog(
         onDismissRequest = onDismiss,
         // The player has no Material theme around it, so the dialog is given the
@@ -2358,6 +2820,15 @@ fun SubtitleStyleDialog(
                     selected = settings.backgroundColor,
                     onSelect = { onChange(settings.copy(backgroundColor = it)) }
                 )
+
+                // The face last: the size and the colour are what usually send a
+                // viewer into this dialog, and the chips below are each written in
+                // the face they pick, so the choice reads without an explanation.
+                SubtitleFontRow(
+                    context = context,
+                    selected = settings.fontKey,
+                    onSelect = { onChange(settings.copy(fontKey = it)) }
+                )
             }
         },
         confirmButton = {
@@ -2452,6 +2923,84 @@ private fun SubtitleStepButton(
             modifier = Modifier.size(18.dp)
         )
     }
+}
+
+/**
+ * The caption face, offered as chips written in their own faces.
+ *
+ * A name cannot show a shape: the difference between Vazirmatn and the system
+ * face is exactly the thing the viewer is deciding about, and a Persian caption
+ * that has to be guessed at from a Latin label is no choice at all.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SubtitleFontRow(
+    context: Context,
+    selected: String,
+    onSelect: (String) -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = "فونت زیرنویس",
+            style = MaterialTheme.typography.titleSmall,
+            color = CCloudColors.TextPrimary
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            SubtitleSettings.FONT_OPTIONS.forEach { (key, label) ->
+                val typeface = rememberSubtitleTypeface(context, key)
+                SubtitleFontChip(
+                    label = label,
+                    fontFamily = typeface?.let { FontFamily(it) } ?: FontFamily.Default,
+                    selected = selected == key,
+                    onClick = { onSelect(key) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SubtitleFontChip(
+    label: String,
+    fontFamily: FontFamily,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val localContext = LocalContext.current
+    val isTv = remember(localContext) { DeviceUtils.isTv(localContext) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(10.dp)
+
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelLarge,
+        fontFamily = fontFamily,
+        color = if (selected) Color.White else CCloudColors.TextSecondary,
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+        modifier = Modifier
+            .clip(shape)
+            .background(
+                if (selected) CCloudColors.AccentRed else CCloudColors.GlassSurface
+            )
+            .then(
+                if (focused) {
+                    Modifier.border(TvDimens.FocusBorderWidth, CCloudColors.GlassBorderFocus, shape)
+                } else Modifier
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = if (isTv) null else LocalIndication.current,
+                onClick = onClick
+            )
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+    )
 }
 
 /** Swatch chips for one caption color choice. */

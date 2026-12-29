@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PlayArrow
@@ -383,18 +384,19 @@ private fun WatchedCard(
         CCloudTypography.LabelSmall
     }
 
-    Column(
-        modifier = modifier
-            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            )
-    ) {
+    Column(modifier = modifier) {
+        // The card holds focus on its own node, so on a television the delete
+        // control placed below it becomes a stop of its own instead of a second
+        // child the remote can never reach.
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = onClick
+                )
                 // Inside the focusable node, so the grown card does not also grow
                 // the bounds the list is asked to reveal.
                 .tvFocusScale(scale)
@@ -467,14 +469,17 @@ private fun WatchedCard(
                     }
 
                     // A press resumes the title, so the corner button is the
-                    // only way to take it out of the history.
-                    RemoveBadge(
-                        contentDescription = "حذف $shownName از مشاهده‌شده‌ها",
-                        onRemove = onRemove,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(6.dp)
-                    )
+                    // only way to take it out of the history - on a touchscreen.
+                    // A remote gets its own stop below the card instead.
+                    if (!isTv) {
+                        RemoveBadge(
+                            contentDescription = "حذف $shownName از مشاهده‌شده‌ها",
+                            onRemove = onRemove,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(6.dp)
+                        )
+                    }
                 }
 
                 Box(
@@ -526,16 +531,68 @@ private fun WatchedCard(
                 Text(
                     // Persian first, otherwise the paragraph turns Latin and the
                     // caption drifts to the wrong edge of the card.
-                    text = "باقی‌مانده: ${formatRemaining(item.durationMs - item.positionMs)}",
+                    text = if (item.finished) {
+                        "تا پایان دیده شده"
+                    } else {
+                        "باقی‌مانده: ${formatRemaining(item.durationMs - item.positionMs)}"
+                    },
                     style = CCloudTypography.LabelSmall,
-                    color = CCloudColors.TextMuted,
+                    color = if (item.finished) CCloudColors.SuccessGreen else CCloudColors.TextMuted,
                     maxLines = 1,
                     modifier = Modifier.padding(top = 4.dp, start = 2.dp)
                 )
             }
         }
 
+        // On a television the delete control belongs under the card: the badge in
+        // the corner sits inside the card's own press area, so the remote stops on
+        // the card and never on it. Here it is a stop of its own, one press down.
+        if (isTv) {
+            WatchedDeleteButton(
+                shownName = shownName,
+                onRemove = onRemove,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+        }
+
         Spacer(modifier = Modifier.height(4.dp))
+    }
+}
+
+/**
+ * Delete control of a history card on a television.
+ *
+ * Wide enough to land on from a sofa and labelled, so the viewer knows before the
+ * press that this takes the title out of his history rather than playing it.
+ */
+@Composable
+private fun WatchedDeleteButton(
+    shownName: String,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    TvTextButton(
+        onClick = onRemove,
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        colors = ButtonDefaults.textButtonColors(
+            containerColor = CCloudColors.GlassSurface,
+            contentColor = CCloudColors.TextSecondary
+        ),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Default.Close,
+            contentDescription = "حذف $shownName از مشاهده‌شده‌ها",
+            tint = CCloudColors.TextSecondary,
+            modifier = Modifier.size(15.dp)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = "حذف",
+            style = CCloudTypography.LabelSmall.copy(fontWeight = FontWeight.Bold),
+            color = CCloudColors.TextSecondary
+        )
     }
 }
 

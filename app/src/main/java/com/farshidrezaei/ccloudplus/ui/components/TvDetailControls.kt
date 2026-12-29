@@ -308,12 +308,16 @@ private const val TV_EPISODES_PER_ROW = 8
  * had to walk down the page to reach the fifth episode. The caption now sits
  * under the still instead of beside it, which leaves the picture as the only
  * thing the focus ring lands on.
+ *
+ * [watchedIds] are the episodes of the series already opened once; the cells
+ * carry a tick for them, so a viewer can see where he stands without replaying.
  */
 @Composable
 fun TvEpisodeGrid(
     episodes: List<Episode>,
     onPlay: (Episode) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    watchedIds: Set<Int> = emptySet()
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -328,6 +332,7 @@ fun TvEpisodeGrid(
                     TvEpisodeCell(
                         episode = episode,
                         onClick = { onPlay(episode) },
+                        isWatched = episode.id in watchedIds,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -345,7 +350,8 @@ fun TvEpisodeGrid(
 private fun TvEpisodeCell(
     episode: Episode,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isWatched: Boolean = false
 ) {
     Column(modifier = modifier) {
         GlassBox(
@@ -379,6 +385,13 @@ private fun TvEpisodeCell(
                     )
                 }
             }
+
+            EpisodeWatchedTick(
+                visible = isWatched,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(5.dp)
+            )
         }
 
         Text(

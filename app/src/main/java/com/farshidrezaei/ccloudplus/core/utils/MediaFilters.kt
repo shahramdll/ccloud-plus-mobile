@@ -2,7 +2,6 @@ package com.farshidrezaei.ccloudplus.core.utils
 
 import com.farshidrezaei.ccloudplus.data.model.AudioType
 import com.farshidrezaei.ccloudplus.data.model.Country
-import com.farshidrezaei.ccloudplus.data.model.MediaSection
 import com.farshidrezaei.ccloudplus.data.model.Movie
 import com.farshidrezaei.ccloudplus.data.model.Series
 import com.farshidrezaei.ccloudplus.data.model.Source
@@ -11,26 +10,24 @@ import com.farshidrezaei.ccloudplus.data.model.Source
 // "امریکا" and "آمریکا", and spells a two-word origin with a plain space.
 private fun String.asTag(): String = trim().lowercase().replace(" ", "")
 
-/** One of the producer countries carries one of the section's tags. */
+/** One of the producer countries carries one of the wanted names. */
 private fun List<Country>.matchesOrigin(tags: Set<String>): Boolean {
     val origins = map { it.title.asTag() }
     return tags.any { it.asTag() in origins }
 }
 
+// The catalogue spells the same country two ways and spells a two-word origin
+// with a plain space, so both readings count.
+private val HOLLYWOOD_TAGS = setOf("امریکا", "آمریکا", "usa", "united states")
+
 /**
- * True when the title belongs to the shelf/section asked for. Sorting and
- * paging are done by the API, and so is the genre narrowing - only an origin
- * slice still has to be picked out of the feed here.
+ * True when the title was made in the United States. Home builds its Hollywood
+ * rows out of a feed that carries no country parameter, so the origin is read off
+ * the item here; the catalogue pages ask the endpoint instead.
  */
-fun Movie.inSection(section: MediaSection): Boolean =
-    section.countryTags.isEmpty() || country.matchesOrigin(section.countryTags)
+fun Movie.isHollywood(): Boolean = country.matchesOrigin(HOLLYWOOD_TAGS)
 
-fun Series.inSection(section: MediaSection): Boolean =
-    section.countryTags.isEmpty() || country.matchesOrigin(section.countryTags)
-
-fun Movie.isHollywood(): Boolean = inSection(MediaSection.HOLLYWOOD)
-
-fun Series.isHollywood(): Boolean = inSection(MediaSection.HOLLYWOOD)
+fun Series.isHollywood(): Boolean = country.matchesOrigin(HOLLYWOOD_TAGS)
 
 /**
  * Announcement entries (app updates, subtitle notices) ship without a playable

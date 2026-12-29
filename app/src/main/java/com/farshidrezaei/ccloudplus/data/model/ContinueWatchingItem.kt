@@ -21,6 +21,12 @@ data class ContinueWatchingItem(
     // Entries written before this existed keep 0 and fall back to the title.
     val seasonNumber: Int = 0,
     val episodeNumber: Int = 0,
+    /**
+     * True once the viewer reached the end of a film. The entry stays in the
+     * history — it is the record that the title was seen — but home's "continue"
+     * row has nothing left to continue, so it hides these.
+     */
+    val finished: Boolean = false,
     val timestamp: Long = System.currentTimeMillis()
 ) {
     val progressFloat: Float

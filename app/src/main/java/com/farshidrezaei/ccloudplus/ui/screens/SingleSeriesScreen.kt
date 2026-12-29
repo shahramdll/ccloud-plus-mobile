@@ -24,6 +24,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,6 +34,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,8 +43,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import coil.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import com.farshidrezaei.ccloudplus.R
 import com.farshidrezaei.ccloudplus.core.theme.CCloudColors
 import com.farshidrezaei.ccloudplus.core.theme.CCloudTheme
@@ -60,8 +67,11 @@ import com.farshidrezaei.ccloudplus.data.model.Source
 import com.farshidrezaei.ccloudplus.data.model.toFavoriteItem
 import com.farshidrezaei.ccloudplus.player.VideoPlayerActivity
 import com.farshidrezaei.ccloudplus.ui.components.ExpandableSynopsis
+import com.farshidrezaei.ccloudplus.ui.components.EpisodeWatchedTick
 import com.farshidrezaei.ccloudplus.ui.components.KeepInitialTvFocus
 import com.farshidrezaei.ccloudplus.ui.components.RequestInitialTvFocus
+import com.farshidrezaei.ccloudplus.ui.components.SimilarTitlesRow
+import com.farshidrezaei.ccloudplus.ui.components.rememberSimilarSeries
 import com.farshidrezaei.ccloudplus.ui.components.TvDetailAction
 import com.farshidrezaei.ccloudplus.ui.components.TvDetailActions
 import com.farshidrezaei.ccloudplus.ui.components.TvDetailHero
@@ -71,6 +81,7 @@ import com.farshidrezaei.ccloudplus.ui.components.TvQualityChip
 import com.farshidrezaei.ccloudplus.ui.components.TagChipRow
 import com.farshidrezaei.ccloudplus.ui.navigation.AppScreens
 import com.farshidrezaei.ccloudplus.ui.viewmodel.SeasonsViewModel
+import kotlinx.serialization.json.Json
 
 private enum class SeriesDetailTab(val title: String) {
     EPISODES("فصل‌ها و قسمت‌ها"),
@@ -78,18 +89,45 @@ private enum class SeriesDetailTab(val title: String) {
     SPECS("مشخصات")
 }
 
+private val detailJson = Json { ignoreUnknownKeys = true }
+
+/**
+ * The series the page describes, kept in the navigation state.
+ *
+ * A title reaches this page as a file on disk, and the disk keeps one series' file at a
+ * time: opening a similar series from the shelf below overwrites the record of the one
+ * being watched. The page therefore hands the object it already loaded to the back
+ * stack, so coming back lands on a page that still knows its own series.
+ */
+private val SeriesDetailSaver = Saver<Series?, String>(
+    save = { series ->
+        series?.let { runCatching { detailJson.encodeToString(Series.serializer(), it) }.getOrNull() }
+            .orEmpty()
+    },
+    restore = { saved ->
+        saved.takeIf { it.isNotBlank() }
+            ?.let { runCatching { detailJson.decodeFromString(Series.serializer(), it) }.getOrNull() }
+    }
+)
+
 @Composable
 fun SingleSeriesScreen(
     seriesId: Int,
     navController: NavController
 ) {
     val context = LocalContext.current
-    var series by remember { mutableStateOf<Series?>(null) }
-    var isLoading by remember { mutableStateOf(true) }
+    var series by rememberSaveable(stateSaver = SeriesDetailSaver) { mutableStateOf<Series?>(null) }
+    // A page that comes back still holding its series has nothing to wait for.
+    var isLoading by remember { mutableStateOf(series == null) }
     val seasonsViewModel: SeasonsViewModel = viewModel()
+    val similarSeries = rememberSimilarSeries(series)
 
     LaunchedEffect(seriesId) {
-        series = StorageUtils.loadSeriesFromFile(context, seriesId)
+        // The restored title is read from the navigation state, so the overwritten
+        // file is only asked for on the way in.
+        if (series == null) {
+            series = StorageUtils.loadSeriesFromFile(context, seriesId)
+        }
         seasonsViewModel.loadSeasons(seriesId)
         isLoading = false
     }
@@ -110,6 +148,7 @@ fun SingleSeriesScreen(
             series != null -> {
                 SeriesDetailContent(
                     series = series!!,
+                    similarSeries = similarSeries,
                     seasons = seasonsViewModel.seasons,
                     isSeasonsLoading = seasonsViewModel.isLoading,
                     onBackClick = { navController.popBackStack() },
@@ -157,12 +196,25 @@ fun SingleSeriesScreen(
                             putExtra("media_poster", episode.image.ifBlank { series!!.image })
                             putExtra(VideoPlayerActivity.EXTRA_SERIES_ID, series!!.id)
                             putExtra(VideoPlayerActivity.EXTRA_EPISODE_ID, episode.id)
+                            // The watch mark needs the season it belongs to; the grid
+                            // knows it, so the page hands it over instead of leaving
+                            // the episode unrecorded.
+                            putExtra(
+                                VideoPlayerActivity.EXTRA_SEASON_ID,
+                                if (seasonIndex >= 0) seasons[seasonIndex].id else 0
+                            )
                             putExtra(VideoPlayerActivity.EXTRA_SEASON_NUMBER, seasonNumber)
                             putExtra(VideoPlayerActivity.EXTRA_EPISODE_NUMBER, episodeNumber)
                             putParcelableArrayListExtra(VideoPlayerActivity.EXTRA_EPISODE_PLAYLIST, playlist)
                             putExtra(VideoPlayerActivity.EXTRA_PLAYLIST_INDEX, playlistIndex)
                         }
                         context.startActivity(intent)
+                    },
+                    // A related series opens the way every other card in the app does:
+                    // its own record is written first, because the page reads a file.
+                    onSimilarClick = { similar ->
+                        StorageUtils.saveSeriesToFile(context, similar)
+                        navController.navigate(AppScreens.SingleSeries.createRoute(similar.id))
                     }
                 )
             }
@@ -188,12 +240,14 @@ fun SingleSeriesScreen(
 @Composable
 private fun SeriesDetailContent(
     series: Series,
+    similarSeries: List<Series>,
     seasons: List<Season>,
     isSeasonsLoading: Boolean,
     onBackClick: () -> Unit,
     onGenreClick: (Genre) -> Unit,
     onPersonClick: (String) -> Unit,
-    onPlayEpisode: (Episode, Source) -> Unit
+    onPlayEpisode: (Episode, Source) -> Unit,
+    onSimilarClick: (Series) -> Unit
 ) {
     val context = LocalContext.current
     val scrollState = rememberScrollState()
@@ -203,12 +257,14 @@ private fun SeriesDetailContent(
     if (remember(context) { DeviceUtils.isTv(context) }) {
         TvSeriesDetailContent(
             series = series,
+            similarSeries = similarSeries,
             seasons = seasons,
             isSeasonsLoading = isSeasonsLoading,
             onBackClick = onBackClick,
             onGenreClick = onGenreClick,
             onPersonClick = onPersonClick,
-            onPlayEpisode = onPlayEpisode
+            onPlayEpisode = onPlayEpisode,
+            onSimilarClick = onSimilarClick
         )
         return
     }
@@ -533,7 +589,8 @@ private fun SeriesDetailContent(
                         selectedSeasonIndex = it
                         seasonDropdownExpanded = false
                     },
-                    onPlayEpisode = onPlayEpisode
+                    onPlayEpisode = onPlayEpisode,
+                    watchedIds = rememberWatchedEpisodeIds(series.id)
                 )
             }
             SeriesDetailTab.ABOUT -> {
@@ -543,6 +600,18 @@ private fun SeriesDetailContent(
                 SpecsTabContent(series = series)
             }
         }
+
+        // What to watch after this one: the series that share its genre. The card
+        // reads a film's shape, so the page's own series are handed over as cards and
+        // come back unchanged on the click.
+        SimilarTitlesRow(
+            title = "سریال‌های مشابه",
+            items = similarSeries,
+            cardOf = { it.toMovie() },
+            onItemClick = onSimilarClick,
+            modifier = Modifier.padding(top = 16.dp),
+            contentPadding = 20.dp
+        )
 
         Spacer(modifier = Modifier.height(100.dp))
     }
@@ -558,6 +627,8 @@ private fun EpisodesTabContent(
     onSeasonSelect: (Int) -> Unit,
     onPlayEpisode: (Episode, Source) -> Unit,
     contentPadding: Dp = 20.dp,
+    // Episodes already opened, ticked wherever the season is listed.
+    watchedIds: Set<Int> = emptySet(),
     // A ten-foot screen shows the season as a grid of stills instead of a
     // column of rows the remote has to walk down.
     gridEpisodes: Boolean = false
@@ -681,6 +752,7 @@ private fun EpisodesTabContent(
         if (gridEpisodes) {
             TvEpisodeGrid(
                 episodes = currentSeason.episodes,
+                watchedIds = watchedIds,
                 onPlay = { episode ->
                     // A single stream needs no choice; anything more is offered
                     // as a quality row instead of playing the first hit.
@@ -704,12 +776,46 @@ private fun EpisodesTabContent(
                 currentSeason.episodes.forEach { episode ->
                     EpisodeGlassCard(
                         episode = episode,
+                        isWatched = episode.id in watchedIds,
                         onPlay = { source -> onPlayEpisode(episode, source) }
                     )
                 }
             }
         }
     }
+}
+
+/**
+ * Episodes of [seriesId] the viewer has opened at least once.
+ *
+ * The player is its own activity, so a tick for the episode just watched cannot
+ * arrive by observation. The page notices it the way every stored list in the app
+ * does: on the resume that follows the player closing.
+ */
+@Composable
+private fun rememberWatchedEpisodeIds(seriesId: Int): Set<Int> {
+    val context = LocalContext.current
+    var watchedIds by remember(seriesId) { mutableStateOf(emptySet<Int>()) }
+    var revision by remember(seriesId) { mutableStateOf(0) }
+
+    // Reading the marks is a file read and a parse, so it stays off the UI thread.
+    LaunchedEffect(seriesId, revision) {
+        if (seriesId <= 0) return@LaunchedEffect
+        watchedIds = withContext(Dispatchers.IO) {
+            StorageUtils.watchedEpisodeIds(context, seriesId)
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, seriesId) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) revision++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    return watchedIds
 }
 
 /** Source types the API uses for "nothing worth showing next to a resolution". */
@@ -777,7 +883,8 @@ private fun TvEpisodeQualities(
 @Composable
 private fun EpisodeGlassCard(
     episode: Episode,
-    onPlay: (Source) -> Unit
+    onPlay: (Source) -> Unit,
+    isWatched: Boolean = false
 ) {
     val context = LocalContext.current
     var isExpanded by remember { mutableStateOf(false) }
@@ -822,6 +929,16 @@ private fun EpisodeGlassCard(
                         )
                     }
                 }
+
+                // The still is the only part of the row big enough to carry the
+                // mark without pushing the caption around.
+                EpisodeWatchedTick(
+                    visible = isWatched,
+                    size = 18.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(3.dp)
+                )
             }
 
             // Title & Duration
@@ -1138,12 +1255,14 @@ private fun SpecRow(label: String, value: String) {
 @Composable
 private fun TvSeriesDetailContent(
     series: Series,
+    similarSeries: List<Series>,
     seasons: List<Season>,
     isSeasonsLoading: Boolean,
     onBackClick: () -> Unit,
     onGenreClick: (Genre) -> Unit,
     onPersonClick: (String) -> Unit,
-    onPlayEpisode: (Episode, Source) -> Unit
+    onPlayEpisode: (Episode, Source) -> Unit,
+    onSimilarClick: (Series) -> Unit
 ) {
     val context = LocalContext.current
     var isFavorite by remember {
@@ -1267,6 +1386,7 @@ private fun TvSeriesDetailContent(
                 },
                 onPlayEpisode = onPlayEpisode,
                 contentPadding = 32.dp,
+                watchedIds = rememberWatchedEpisodeIds(series.id),
                 gridEpisodes = true
             )
 
@@ -1280,6 +1400,17 @@ private fun TvSeriesDetailContent(
             // The specs are part of the banner now, so this tab is never offered.
             SeriesDetailTab.SPECS -> Unit
         }
+
+        // The shelf closes the page the way a Home shelf opens a next series, so the
+        // remote walks out of this title into one of the same kind.
+        SimilarTitlesRow(
+            title = "سریال‌های مشابه",
+            items = similarSeries,
+            cardOf = { it.toMovie() },
+            onItemClick = onSimilarClick,
+            modifier = Modifier.padding(top = 32.dp),
+            contentPadding = 32.dp
+        )
 
         Spacer(modifier = Modifier.height(48.dp))
     }

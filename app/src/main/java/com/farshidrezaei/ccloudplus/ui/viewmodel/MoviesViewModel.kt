@@ -3,10 +3,12 @@ package com.farshidrezaei.ccloudplus.ui.viewmodel
 import com.farshidrezaei.ccloudplus.core.utils.isPlayable
 import com.farshidrezaei.ccloudplus.core.utils.matchesAudio
 import com.farshidrezaei.ccloudplus.data.model.*
+import com.farshidrezaei.ccloudplus.data.repository.CountryPostersRepository
 import com.farshidrezaei.ccloudplus.data.repository.MovieRepository
 
 open class MoviesViewModel : BaseMediaListViewModel<Movie>() {
     private val repository by lazy { MovieRepository() }
+    private val postersRepository by lazy { CountryPostersRepository() }
 
     init {
         initialize()
@@ -24,7 +26,19 @@ open class MoviesViewModel : BaseMediaListViewModel<Movie>() {
     val movies: List<Movie>
         get() = filteredItems
 
-    override suspend fun fetchItems(page: Int, genreId: Int, filterType: FilterType): List<Movie> {
+    override suspend fun fetchItems(
+        page: Int,
+        genreId: Int,
+        countryId: Int,
+        filterType: FilterType
+    ): List<Movie> {
+        // Only the poster endpoint filters by origin, and it takes the genre and the
+        // ordering too, so the two filter rows are one request. Its pages mix films
+        // and series, which the screen sorts out.
+        if (countryId != CountryFilter.ALL_ID) {
+            return postersRepository.getPostersByCountry(countryId, page, filterType, genreId)
+                .map { it.toMovie() }
+        }
         return repository.getMovies(page = page, genreId = genreId, filterType = filterType)
     }
 

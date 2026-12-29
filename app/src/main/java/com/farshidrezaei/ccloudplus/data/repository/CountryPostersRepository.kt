@@ -11,10 +11,15 @@ import org.json.JSONObject
 class CountryPostersRepository : BaseRepository() {
     private val BASE_URL = "https://server-hi-speed-iran.info/api/poster/by/filtres"
     
-    suspend fun getPostersByCountry(countryId: Int, page: Int = 0, filterType: FilterType = FilterType.DEFAULT): List<Poster> {
+    suspend fun getPostersByCountry(
+        countryId: Int,
+        page: Int = 0,
+        filterType: FilterType = FilterType.DEFAULT,
+        genreId: Int = 0
+    ): List<Poster> {
         return withContext(Dispatchers.IO) {
             try {
-                val url = buildUrl(countryId, filterType, page)
+                val url = buildUrl(countryId, filterType, page, genreId)
                 
                 val jsonData = executeRequest(url) { Request.Builder().url(it).build() }
                 
@@ -25,11 +30,13 @@ class CountryPostersRepository : BaseRepository() {
         }
     }
     
-    private fun buildUrl(countryId: Int, filterType: FilterType, page: Int): String {
+    private fun buildUrl(countryId: Int, filterType: FilterType, page: Int, genreId: Int): String {
+        // The endpoint's first slot is the genre, 0 for "every collection": the same
+        // pair of filters the catalogue feed offers without an origin.
         return when (filterType) {
-            FilterType.DEFAULT -> "$BASE_URL/0/$countryId/created/$page/$API_KEY"
-            FilterType.BY_YEAR -> "$BASE_URL/0/$countryId/year/$page/$API_KEY"
-            FilterType.BY_IMDB -> "$BASE_URL/0/$countryId/imdb/$page/$API_KEY"
+            FilterType.DEFAULT -> "$BASE_URL/$genreId/$countryId/created/$page/$API_KEY"
+            FilterType.BY_YEAR -> "$BASE_URL/$genreId/$countryId/year/$page/$API_KEY"
+            FilterType.BY_IMDB -> "$BASE_URL/$genreId/$countryId/imdb/$page/$API_KEY"
         }
     }
     

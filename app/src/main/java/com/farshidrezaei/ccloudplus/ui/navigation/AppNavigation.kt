@@ -10,6 +10,7 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
+import com.farshidrezaei.ccloudplus.data.model.CountryFilter
 import com.farshidrezaei.ccloudplus.data.model.MediaSection
 import com.farshidrezaei.ccloudplus.ui.screens.*
 
@@ -54,6 +55,21 @@ fun NavController.popTabToRoot(route: String) {
     }
 }
 
+/**
+ * Arguments of the shelf routes. The origin defaults to "همه", so a page opened
+ * from a link that names no country still resolves its filters.
+ */
+private val sectionArguments = listOf(
+    navArgument("section") { type = NavType.StringType },
+    navArgument("countryId") { type = NavType.IntType; defaultValue = CountryFilter.ALL_ID }
+)
+
+/** The same pair for a route that names a genre instead of a shelf. */
+private val genreArguments = listOf(
+    navArgument("genreId") { type = NavType.IntType },
+    navArgument("countryId") { type = NavType.IntType; defaultValue = CountryFilter.ALL_ID }
+)
+
 @Composable
 fun AppNavigation(
     navController: NavHostController
@@ -78,21 +94,23 @@ fun AppNavigation(
 
         composable(
             route = AppScreens.MoviesSection.route,
-            arguments = listOf(navArgument("section") { type = NavType.StringType })
+            arguments = sectionArguments
         ) { backStackEntry ->
             MoviesScreen(
                 navController = navController,
-                initialSection = MediaSection.fromRoute(backStackEntry.arguments?.getString("section"))
+                initialSection = MediaSection.fromRoute(backStackEntry.arguments?.getString("section")),
+                initialCountryId = backStackEntry.arguments?.getInt("countryId") ?: CountryFilter.ALL_ID
             )
         }
 
         composable(
             route = AppScreens.SeriesSection.route,
-            arguments = listOf(navArgument("section") { type = NavType.StringType })
+            arguments = sectionArguments
         ) { backStackEntry ->
             SeriesScreen(
                 navController = navController,
-                initialSection = MediaSection.fromRoute(backStackEntry.arguments?.getString("section"))
+                initialSection = MediaSection.fromRoute(backStackEntry.arguments?.getString("section")),
+                initialCountryId = backStackEntry.arguments?.getInt("countryId") ?: CountryFilter.ALL_ID
             )
         }
 
@@ -102,23 +120,25 @@ fun AppNavigation(
 
         composable(
             route = AppScreens.MoviesGenre.route,
-            arguments = listOf(navArgument("genreId") { type = NavType.IntType })
+            arguments = genreArguments
         ) { backStackEntry ->
             MoviesScreen(
                 navController = navController,
                 initialSection = MediaSection.LATEST,
-                initialGenreId = backStackEntry.arguments?.getInt("genreId") ?: 0
+                initialGenreId = backStackEntry.arguments?.getInt("genreId") ?: 0,
+                initialCountryId = backStackEntry.arguments?.getInt("countryId") ?: CountryFilter.ALL_ID
             )
         }
 
         composable(
             route = AppScreens.SeriesGenre.route,
-            arguments = listOf(navArgument("genreId") { type = NavType.IntType })
+            arguments = genreArguments
         ) { backStackEntry ->
             SeriesScreen(
                 navController = navController,
                 initialSection = MediaSection.LATEST,
-                initialGenreId = backStackEntry.arguments?.getInt("genreId") ?: 0
+                initialGenreId = backStackEntry.arguments?.getInt("genreId") ?: 0,
+                initialCountryId = backStackEntry.arguments?.getInt("countryId") ?: CountryFilter.ALL_ID
             )
         }
 

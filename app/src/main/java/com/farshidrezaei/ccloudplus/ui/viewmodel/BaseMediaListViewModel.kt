@@ -39,15 +39,31 @@ abstract class BaseMediaListViewModel<T> : ViewModel() {
     var genres by mutableStateOf<List<Genre>>(emptyList())
         protected set
 
-    var selectedGenreId by mutableStateOf(0)
-        protected set
-
     /**
      * Ordering the very first request asks for. Ranking instances override it
      * with a getter (no backing field) so the value is already correct while the
      * base constructor runs.
      */
     protected open val initialFilterType: FilterType get() = FilterType.DEFAULT
+
+    /**
+     * Genre the very first request asks for, so a screen can open straight on one
+     * curated collection instead of pulling the whole feed and narrowing it here.
+     * Overridden the same way as [initialFilterType]: a getter without a backing
+     * field, so an override is already correct while the base constructor runs.
+     */
+    protected open val initialGenreId: Int get() = 0
+
+    var selectedGenreId by mutableStateOf(initialGenreId)
+        protected set
+
+    /**
+     * Origin the feed is narrowed to, [CountryFilter.ALL_ID] standing for "همه".
+     * It is the second filter row of the catalogue pages and composes with the
+     * genre above it, so one request carries both.
+     */
+    var selectedCountryId by mutableStateOf(CountryFilter.ALL_ID)
+        protected set
 
     /**
      * Whether the instance needs the genre list. Screens that offer no genre
@@ -97,6 +113,13 @@ abstract class BaseMediaListViewModel<T> : ViewModel() {
         }
     }
 
+    fun selectCountry(countryId: Int) {
+        if (selectedCountryId != countryId) {
+            selectedCountryId = countryId
+            refresh()
+        }
+    }
+
     fun selectFilterType(filterType: FilterType) {
         if (selectedFilterType != filterType) {
             selectedFilterType = filterType
@@ -109,7 +132,12 @@ abstract class BaseMediaListViewModel<T> : ViewModel() {
         applyFilterInternal()
     }
 
-    protected abstract suspend fun fetchItems(page: Int, genreId: Int, filterType: FilterType): List<T>
+    protected abstract suspend fun fetchItems(
+        page: Int,
+        genreId: Int,
+        countryId: Int,
+        filterType: FilterType
+    ): List<T>
     protected abstract fun matchesFilter(item: T, filter: AdvancedFilter): Boolean
 
     private fun applyFilterInternal() {
@@ -131,7 +159,7 @@ abstract class BaseMediaListViewModel<T> : ViewModel() {
             error = null
 
             try {
-                val newItems = fetchItems(page, selectedGenreId, selectedFilterType)
+                val newItems = fetchItems(page, selectedGenreId, selectedCountryId, selectedFilterType)
                 if (generation != requestGeneration) return@launch
                 if (newItems.isEmpty()) {
                     canLoadMore = false

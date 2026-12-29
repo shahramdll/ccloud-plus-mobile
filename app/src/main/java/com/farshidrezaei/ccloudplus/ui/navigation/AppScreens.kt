@@ -6,6 +6,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.farshidrezaei.ccloudplus.R
+import com.farshidrezaei.ccloudplus.data.model.CountryFilter
 import com.farshidrezaei.ccloudplus.data.model.MediaSection
 
 sealed class AppScreens(
@@ -38,43 +39,52 @@ sealed class AppScreens(
         icon = Icons.Default.Tv
     )
 
-    /** Catalogue page opened from a Home shelf, starting on that shelf's filter. */
+    /**
+     * Catalogue page opened from a Home shelf, starting on that shelf's filter.
+     * The origin rides along so a shelf that shows one country's titles hands the
+     * page over with that chip already lit.
+     */
     data object MoviesSection : AppScreens(
-        route = "movies_section/{section}",
+        route = "movies_section/{section}?country={countryId}",
         resourceId = R.string.movies,
         icon = Icons.Default.Movie
     ) {
-        fun createRoute(section: MediaSection) = "movies_section/${section.route}"
+        fun createRoute(section: MediaSection, countryId: Int = CountryFilter.ALL_ID) =
+            "movies_section/${section.route}?country=$countryId"
     }
 
     /** Series counterpart of [MoviesSection]. */
     data object SeriesSection : AppScreens(
-        route = "series_section/{section}",
+        route = "series_section/{section}?country={countryId}",
         resourceId = R.string.series,
         icon = Icons.Default.Tv
     ) {
-        fun createRoute(section: MediaSection) = "series_section/${section.route}"
+        fun createRoute(section: MediaSection, countryId: Int = CountryFilter.ALL_ID) =
+            "series_section/${section.route}?country=$countryId"
     }
 
     /**
-     * Catalogue page reached by picking a genre tag on a detail page. The genre
-     * is applied to the very first request, so the list opens already filtered.
+     * Catalogue page reached by picking a genre tag on a detail page, or a Home
+     * shelf that is really one collection. The genre is applied to the very first
+     * request, so the list opens already filtered.
      */
     data object MoviesGenre : AppScreens(
-        route = "movies_genre/{genreId}",
+        route = "movies_genre/{genreId}?country={countryId}",
         resourceId = R.string.movies,
         icon = Icons.Default.Movie
     ) {
-        fun createRoute(genreId: Int) = "movies_genre/$genreId"
+        fun createRoute(genreId: Int, countryId: Int = CountryFilter.ALL_ID) =
+            "movies_genre/$genreId?country=$countryId"
     }
 
     /** Series counterpart of [MoviesGenre]. */
     data object SeriesGenre : AppScreens(
-        route = "series_genre/{genreId}",
+        route = "series_genre/{genreId}?country={countryId}",
         resourceId = R.string.series,
         icon = Icons.Default.Tv
     ) {
-        fun createRoute(genreId: Int) = "series_genre/$genreId"
+        fun createRoute(genreId: Int, countryId: Int = CountryFilter.ALL_ID) =
+            "series_genre/$genreId?country=$countryId"
     }
 
     data object Search : AppScreens(

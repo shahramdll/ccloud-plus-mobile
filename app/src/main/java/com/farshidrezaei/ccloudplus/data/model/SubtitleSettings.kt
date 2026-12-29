@@ -15,7 +15,13 @@ data class SubtitleSettings(
     /** Fill drawn behind the caption text; transparent keeps the picture visible. */
     val backgroundColor: Int = Color.TRANSPARENT,
     /** Gap between the caption and the bottom edge, in percent of the frame height. */
-    val bottomPaddingPercent: Int = 8
+    val bottomPaddingPercent: Int = 8,
+    /**
+     * Face the captions are drawn in, one of the [FONT_OPTIONS] keys. Vazirmatn is
+     * the default because the subtitles of this catalogue are Persian and the
+     * system face of a TV box rarely joins their letters correctly.
+     */
+    val fontKey: String = FONT_VAZIRMATN
 ) {
     companion object {
         // Bounds of the player's subtitle controls, so the step buttons can stop
@@ -26,6 +32,25 @@ data class SubtitleSettings(
         const val MIN_BOTTOM_PADDING_PERCENT = 0
         const val MAX_BOTTOM_PADDING_PERCENT = 40
         const val BOTTOM_PADDING_STEP_PERCENT = 2
+
+        // Keys of the faces the subtitle dialog offers. They are stored as text,
+        // so a value that a later build drops still decodes and falls back.
+        const val FONT_VAZIRMATN = "vazirmatn"
+        const val FONT_VAZIRMATN_BOLD = "vazirmatn_bold"
+        const val FONT_SYSTEM = "system"
+        const val FONT_SANS = "sans"
+        const val FONT_SERIF = "serif"
+        const val FONT_MONO = "mono"
+
+        /** Key to its label, in the order the dialog lists them. */
+        val FONT_OPTIONS = listOf(
+            FONT_VAZIRMATN to "وزیرمتن",
+            FONT_VAZIRMATN_BOLD to "وزیرمتن درشت",
+            FONT_SYSTEM to "پیش‌فرض دستگاه",
+            FONT_SANS to "Sans",
+            FONT_SERIF to "Serif",
+            FONT_MONO to "Monospace"
+        )
 
         // Default subtitle settings with transparent background
         val DEFAULT = SubtitleSettings()
