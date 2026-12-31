@@ -386,11 +386,15 @@ private fun TvEpisodeCell(
                 }
             }
 
+            // The mark rides on the still itself, big enough to answer "have I seen
+            // this one" from the sofa. The end side keeps the play glyph of a
+            // still-less episode readable underneath it.
             EpisodeWatchedTick(
                 visible = isWatched,
+                size = 34.dp,
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(5.dp)
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 8.dp)
             )
         }
 

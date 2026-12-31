@@ -930,14 +930,14 @@ private fun EpisodeGlassCard(
                     }
                 }
 
-                // The still is the only part of the row big enough to carry the
-                // mark without pushing the caption around.
+                // The mark rides on the still itself, the way it does on the TV grid:
+                // a corner dot this small is answered better by the caption beside it.
                 EpisodeWatchedTick(
                     visible = isWatched,
-                    size = 18.dp,
+                    size = 26.dp,
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(3.dp)
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 6.dp)
                 )
             }
 

@@ -612,12 +612,13 @@ class VideoPlayerActivity : ComponentActivity() {
                 return true
             }
 
-            // Eight lifts the captions and two lowers them, the way the two ends of
-            // the keypad point up and down; seven drops them later and nine brings
-            // them forward, in the same steps as the dialog's own - and + buttons.
+            // Two lifts the captions and eight lowers them, the way the two keys sit
+            // one above the other on the keypad; seven drops them later and nine
+            // brings them forward, in the same steps as the dialog's own - and +
+            // buttons.
             val positionStep = when (keyCode) {
-                android.view.KeyEvent.KEYCODE_8 -> SubtitleSettings.BOTTOM_PADDING_STEP_PERCENT
-                android.view.KeyEvent.KEYCODE_2 -> -SubtitleSettings.BOTTOM_PADDING_STEP_PERCENT
+                android.view.KeyEvent.KEYCODE_2 -> SubtitleSettings.BOTTOM_PADDING_STEP_PERCENT
+                android.view.KeyEvent.KEYCODE_8 -> -SubtitleSettings.BOTTOM_PADDING_STEP_PERCENT
                 else -> 0
             }
             val syncStep = when (keyCode) {
@@ -1354,9 +1355,25 @@ fun VideoPlayerScreen(
         showControls = false
     }
 
-    // Hide controls after a delay. Three seconds of inactivity, and never while
-    // the time bar or a dialog holds the remote: a viewer lining up a moment
-    // would lose the bar under his own thumb.
+    /**
+     * Rows of the episode list that hold the remote. A walk from one part to the next
+     * hands the focus over, and which of the two rows reports first depends on the
+     * frame, so this counts instead of holding a flag: a flag can end a step at
+     * "nobody has it" and fade the list out from under a viewer still choosing.
+     */
+    var railFocusCount by remember { mutableIntStateOf(0) }
+
+    // The list is gone with the overlay, and a row leaves the composition without a
+    // last word when that happens, so the count is cleared here as well. Without it a
+    // BACK press on a focused row would keep the overlay open for the rest of the film.
+    LaunchedEffect(showControls) {
+        if (!showControls) railFocusCount = 0
+    }
+
+    // Hide controls after a delay. Three seconds of inactivity, and never while the
+    // time bar, the episode list or a dialog holds the remote: a viewer lining up a
+    // moment would lose the bar under his own thumb, and one reading through the parts
+    // of his season would lose the list before he reaches the one he wanted.
     LaunchedEffect(
         showControls,
         isPlaying,
@@ -1364,10 +1381,12 @@ fun VideoPlayerScreen(
         showSubtitleStyleDialog,
         showTrackSelectionDialog,
         seekBarFocused,
+        railFocusCount,
         interactionSignal
     ) {
         try {
-            val busy = isSeeking || showSubtitleStyleDialog || showTrackSelectionDialog || seekBarFocused
+            val busy = isSeeking || showSubtitleStyleDialog || showTrackSelectionDialog ||
+                seekBarFocused || railFocusCount > 0
             if (showControls && isPlaying && !busy) {
                 delay(3000)
                 showControls = false
@@ -1997,6 +2016,10 @@ fun VideoPlayerScreen(
                             isTv = isTv,
                             width = railWidth,
                             onSelect = { index -> onPlayEpisodeAt(index) },
+                            onItemFocus = { focused ->
+                                railFocusCount =
+                                    (railFocusCount + if (focused) 1 else -1).coerceAtLeast(0)
+                            },
                             modifier = Modifier.fillMaxHeight()
                         )
                     }
@@ -2264,12 +2287,15 @@ private fun PlayerChip(
 }
 
 /**
- * The parts of the series on screen, listed down the right edge.
+ * The parts of the season that is playing, listed down the right edge.
  *
- * The viewer picks the next part here instead of leaving the film: each row says
- * which part it is, carries a tick when it was opened before and reads as the one
- * playing when it is. Choosing one hands a fresh intent to the activity, which is
- * how the two arrows already reach a neighbour.
+ * The viewer picks the next part here instead of leaving the film: each row carries
+ * the part's own name, a tick when it was opened before and the filled look of the
+ * one playing. Choosing one hands back its place in the playlist, which is how the
+ * two arrows already reach a neighbour.
+ *
+ * Another season is a decision the title's own page makes, so it is not mixed in
+ * here: a list the remote can walk to the end of is a list that gets used.
  */
 @Composable
 private fun PlayerEpisodeRail(
@@ -2279,12 +2305,28 @@ private fun PlayerEpisodeRail(
     isTv: Boolean,
     width: Dp,
     onSelect: (Int) -> Unit,
+    /** Tells the overlay that a row took or gave up the remote; see [EpisodeRailItem]. */
+    onItemFocus: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val seasonOf = episodes.getOrNull(currentIndex)
+        ?.getInt(VideoPlayerActivity.PLAYLIST_SEASON_NUMBER) ?: 0
+
+    // The rows of this season, kept together with the slot each part holds in the
+    // full playlist, because the activity selects an episode by that slot. An
+    // episode opened without its season number gets the list as it arrived.
+    val slots = remember(episodes, currentIndex, seasonOf) {
+        episodes.withIndex().filter { (_, entry) ->
+            seasonOf <= 0 || entry.getInt(VideoPlayerActivity.PLAYLIST_SEASON_NUMBER) == seasonOf
+        }
+    }
+    val entries = remember(slots) { slots.map { it.value } }
+
     val listState = rememberLazyListState()
-    LaunchedEffect(currentIndex, episodes.size) {
+    LaunchedEffect(slots, currentIndex) {
         // Opening the tenth part should not show a list that starts at the first.
-        if (currentIndex in episodes.indices) listState.scrollToItem(currentIndex)
+        val position = slots.indexOfFirst { it.index == currentIndex }
+        if (position >= 0) listState.scrollToItem(position)
     }
 
     Column(
@@ -2299,7 +2341,7 @@ private fun PlayerEpisodeRail(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
-            text = "قسمت‌ها",
+            text = if (seasonOf > 0) "قسمت‌های فصل $seasonOf" else "قسمت‌ها",
             style = MaterialTheme.typography.titleSmall,
             color = Color.White,
             fontWeight = FontWeight.Bold,
@@ -2313,20 +2355,21 @@ private fun PlayerEpisodeRail(
                 .weight(1f),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            itemsIndexed(episodes) { index, entry ->
+            itemsIndexed(entries) { index, entry ->
                 EpisodeRailItem(
                     entry = entry,
-                    isCurrent = index == currentIndex,
+                    isCurrent = slots[index].index == currentIndex,
                     isWatched = entry.getInt(VideoPlayerActivity.PLAYLIST_ID) in watchedIds,
                     isTv = isTv,
-                    onClick = { onSelect(index) }
+                    onClick = { onSelect(slots[index].index) },
+                    onFocusChange = onItemFocus
                 )
             }
         }
     }
 }
 
-/** One row of the player's episode list. */
+/** One row of the player's episode list: the part's name, and its tick. */
 @Composable
 private fun EpisodeRailItem(
     entry: Bundle,
@@ -2334,14 +2377,33 @@ private fun EpisodeRailItem(
     isWatched: Boolean,
     isTv: Boolean,
     onClick: () -> Unit,
+    onFocusChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val focused by interactionSource.collectIsFocusedAsState()
     val shape = RoundedCornerShape(10.dp)
-    val season = entry.getInt(VideoPlayerActivity.PLAYLIST_SEASON_NUMBER)
     val number = entry.getInt(VideoPlayerActivity.PLAYLIST_EPISODE_NUMBER)
     val title = entry.getString(VideoPlayerActivity.PLAYLIST_EPISODE_TITLE).orEmpty()
+
+    // The overlay is held while this row has the remote. The release is reported on the
+    // way out of the composition too: a row that disappears while focused - a list
+    // reloading around it - must not leave the overlay held by a row that is gone.
+    var reportedFocus by remember { mutableStateOf(false) }
+    LaunchedEffect(focused) {
+        if (focused != reportedFocus) {
+            reportedFocus = focused
+            onFocusChange(focused)
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            if (reportedFocus) {
+                reportedFocus = false
+                onFocusChange(false)
+            }
+        }
+    }
 
     Row(
         modifier = modifier
@@ -2366,33 +2428,23 @@ private fun EpisodeRailItem(
                 indication = if (isTv) null else LocalIndication.current,
                 onClick = onClick
             )
-            .padding(horizontal = 10.dp, vertical = 7.dp),
+            .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(1.dp)
-        ) {
-            Text(
-                text = if (season > 0) "فصل $season • قسمت $number" else "قسمت $number",
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.White,
-                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                maxLines = 1,
-                fontFamily = FontManager.appFontFamily
-            )
-            if (title.isNotBlank()) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (isCurrent) Color.White.copy(alpha = 0.85f) else CCloudColors.OnDarkSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    fontFamily = FontManager.appFontFamily
-                )
-            }
-        }
+        // One line per part. The season is named once above the list and the part's
+        // own title is what a viewer recognises, so the numbers that used to ride
+        // along under it carried nothing the row did not already know.
+        Text(
+            text = title.ifBlank { "قسمت $number" },
+            style = MaterialTheme.typography.bodyMedium,
+            color = Color.White,
+            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            fontFamily = FontManager.appFontFamily,
+            modifier = Modifier.weight(1f)
+        )
 
         EpisodeWatchedTick(
             visible = isWatched,
